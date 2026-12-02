@@ -1,70 +1,36 @@
 # Appointment tracking — Java CLI proof of concept
 
-Dependency-free, object-oriented **Java 17+**, terminal only. The question this PoC exercises is whether explicit availability, recurrence, CSV interchange, and atomic appointment requests collaborate correctly. It is not the complete appointment tracking application.
+Dependency-free, object-oriented **Java 17+**, terminal only. The prototype exercises explicit availability, recurrence, CSV interchange, atomic appointment requests, and the transition from confirmation through arrival to consultation. It is not the complete appointment tracking application. See the [artifact index](../artifacts/README.md) for the design and system-wide requirements.
 
-## Run and test
+## Run
 
-From the repository root, with a JDK (not only a JRE) on `PATH`:
-
-```sh
-./prototype/run.sh
-./prototype/test.sh
-```
-
-Both scripts use `javac --release 17 -encoding UTF-8`, compile into a temporary directory, and clean it up. No Maven, Gradle, database, Python, downloads, or external libraries are required. EOF at the menu **or midway through a command** exits normally; a partial command does not commit. Type `0` to exit. Every new process starts with **zero patients, professionals, services, slots, referrals, schedules, and appointments**. IDs are local to the process and printed after registration.
-
-All state is in memory. CSV is an **explicit import/export of availability offerings**, not a database or a backup of the application. Restarting discards bookings as well as other state. Never use real patient information in this demonstration.
-
-## Exact booking walkthrough
-
-Paths below assume you launched from the repository root. Menu numbers are stable:
-
-1. Choose `5`, enter `prototype/samples/availability-future.csv`. Expect `ImportResult[professionalsCreated=5, slotsCreated=8]`. Amélie is `PRO1`; the first slot is `S1`.
-2. Choose `1`: first name `Alex`, last name `Example`, birth date `1990-01-01`, phone `555-0100`, insurance/RAMQ `DEMO1` (or leave blank for a private/uninsured patient). Expect `P1`.
-3. Choose `2`: service name `Visit`, duration `30`, requires referral `n`. Expect `M1`.
-4. Choose `7`, enter `Alex`. Choose the desired patient explicitly if there are several matches.
-5. Choose `8`: service `M1`, professional `PRO1`, from `2099-11-02`, to `2099-11-02`. Expect `S1` at 09:00 and `S2` at 09:30, both at the single clinic.
-6. Choose `9`: patient `P1`, service `M1`, slot `S1`, channel `PHONE` (or `CLINIC`), referral blank. Expect appointment `A1`, `status=requested`, `requestedBy=staff`. **It is not confirmed.**
-7. Repeat step 5. Only `S2` remains. Re-requesting `S1` is rejected with `slotUnavailable`; no second appointment is created.
-8. Choose `10` to inspect full in-memory state. All availability is shown, including reserved slots, separately from appointments.
-9. Choose `6`, enter `/tmp/clinic-availability.csv`. All eight offerings are exported, including the reserved slot. Reimporting this into the same process is rejected as duplicate availability and does not clear its reservation. Importing into a fresh process restores offerings only, **not bookings**.
-10. Choose `0` to discard state and exit.
-
-To run the same interaction noninteractively:
+From the repository root with JDK 17 or later:
 
 ```sh
-./prototype/run.sh <<'INPUT'
-5
-prototype/samples/availability-future.csv
-1
-Alex
-Example
-1990-01-01
-555-0100
-DEMO1
-2
-Visit
-30
-n
-7
-Alex
-8
-M1
-PRO1
-2099-11-02
-2099-11-02
-9
-P1
-M1
-S1
-PHONE
-
-10
-0
-INPUT
+classes=$(mktemp -d)
+javac --release 17 -encoding UTF-8 -d "$classes" prototype/src/clinic/*.java &&
+  java -cp "$classes" clinic.Main
+rm -rf "$classes"
 ```
 
-`availability.csv` contains the **exact eight supplied November 2026 rows**, including UTF-8 `Amélie`, the five professionals, and the required headers. Import permits past offerings so that the full dataset can be retained and exported. Search and booking reject nonfuture starts. `availability-future.csv` uses the same rows with year 2099 for a runnable demonstration before that year. If those dates are no longer future, create new slots using the menu below; neither sample is automatically seeded.
+The CLI starts empty and keeps its state in memory. Type `0` to exit. CSV import and export handle availability only, not bookings or patient records. Use synthetic data only.
+
+## Booking walkthrough
+
+1. Choose `1` to register a patient, `2` to create a 30-minute service, and `3` to register a professional. Keep the IDs printed by the CLI.
+2. Choose `4` to create two 30-minute slots in a future one-hour window. For weekly recurrence, use the same future date for both bounds and that date’s weekday.
+3. Choose `7` to look up the patient and `8` to search openings for the service, professional, and date.
+4. Choose `9` and enter the patient, service, and slot IDs, channel (`CLINIC` or `PHONE`), and a referral ID if required. The result is `requested`, not confirmed.
+5. Search again to see that the reserved slot is no longer available. Use `10` to inspect the current state.
+
+## Confirm, register arrival, and record a consultation
+
+Follow the booking walkthrough using a slot that starts **later today** in `America/Toronto`. Use today's date for both bounds and today's weekday for a weekly schedule. Search with `8` and book the slot with `9`. Arrival is rejected for other dates.
+
+1. Choose `12` and enter a simulated administrative staff ID (for example, `STAFF1`) and the new appointment ID. The status changes from `requested` to `confirmed`.
+2. Choose `13`, enter your simulated staff ID, the patient ID, and today's clinic date. The search returns the appointment; it does not filter by status.
+3. Choose `14` with the staff and appointment IDs. Arrival records the current clinic-local time and the staff ID, without changing the status. A second arrival attempt is rejected and leaves the original timestamp intact.
+4. Choose `15` with the **assigned** professional's ID (for example, `PRO1`) and the appointment ID. Enter at least one nonblank field, such as a synthetic observation. A consultation ID is returned, and `10` shows the associated appointment as `completed`.
 
 ## Make availability without any import
 
@@ -79,7 +45,7 @@ The date window may cover at most 3661 inclusive days. Times must be minute-prec
 
 ## Referral demonstration (optional)
 
-Register a service with `requires referral = y`. Booking without a referral fails with `referralRequired`. Choose `11` to create a demo referral for a registered patient, with a target professional ID and/or specialty, plus active `y/n`. Use the resulting `R1` when booking. Any supplied referral, even for an optional-referral service, must exist, be active, belong to the patient, and match **every supplied target**. A successful request does not consume the referral. This demo registration is not a real referral issuance workflow or permission system.
+Register a service with `requires referral = y`. Booking without a referral fails with `referralRequired`. Choose `11`, enter a patient ID, select `SPECIALTY` or `PROFESSIONAL`, enter that one target, and set whether the referral is active. Use the returned referral ID when booking. Any supplied referral must exist, be active, belong to the patient, and match its single target. A successful request does not consume the referral. This demo registration does not capture an issuing professional or replace the full referral issuance workflow.
 
 ## Rules and deliberate simplifications
 
@@ -91,7 +57,8 @@ Register a service with `requires referral = y`. Booking without a referral fail
 - Search is **advisory**, filters only professional conflicts, and does not reserve or evaluate patient/referral constraints. Booking repeats time, full-interval, referral, and conflict checks. Every façade operation is `synchronized` on the same `ClinicSystem` instance; check-and-reserve cannot interleave. This is single-process serialization, not a distributed transaction or database lock.
 - `Clock` is injectable in `ClinicSystem(Clock)`; time must be strictly later than current clinic-local time. Tests advance a clock after search to demonstrate booking revalidation. Minute-resolution local times are used; DST ambiguity/nonexistent-time policy is not production-grade.
 - Patient registration requires name, birth date (not future), and phone. Insurance/RAMQ is optional; only **nonblank** insurance values must be unique. O01 is simplified to one nonblank query: partial combined name, or exact patient ID/phone/insurance. It does not implement the original multi-field criteria API.
-- Service/professional compatibility, resource allocation, rooms/equipment, waitlists, offers, cancellation, confirmation, arrival, clinical records, consultations, prescriptions, follow-up, payments, auth, role/care-scope enforcement, and audit are **not implemented**. Arrival/consultation/waitlist/resource diagrams elsewhere are design-only, not claims of executable features. This PoC does not implement CR1/CR3 or all nine operation contracts.
+- Confirmation, appointment search, arrival and consultation use caller-supplied demo identities, **not real authentication**. Staff can confirm, search and register arrivals. Only the assigned professional can record a consultation, after arrival. A consultation is stored in the patient's record and completes the appointment. Each of these four operations appends audit metadata for success or rejection, without clinical text. This is not a durable audit trail or a general implementation of the system's role and care-scope policies.
+- Service/professional compatibility, resource allocation, waitlists, offers, rescheduling, cancellation, clinical-record viewing, prescriptions, follow-up booking, payments and persistence are **not implemented**.
 
 ## CSV contract
 
@@ -109,40 +76,34 @@ Export contains the **entire availability dataset**, including past and reserved
 
 ## Class and system-operation map
 
-`Domain` contains immutable nested records (`Patient`, `ClinicProfessional`, `MedicalService`, `AvailabilitySlot`, `Schedule`, `Appointment`, `Referral`, `CsvRow`, `ImportResult`) and enums. No mutable collection is exposed.
+`Domain` contains immutable nested records and enums, including `AppointmentStatus`, `Session`, `ClinicalRecord`, `Consultation`, and `AuditEntry`. No mutable collection is exposed. See the [Java class diagram](../artifacts/models/class-diagram.png).
 
 | Class | Responsibility / collaboration |
 |---|---|
 | `Main` | Interactive UTF-8 terminal adapter; collects complete input before invoking an operation; reports validation errors and handles EOF. |
-| `ClinicSystem` | Public synchronized façade; owns patient/service/referral catalogs and injected clock; the single transaction boundary. |
-| `AvailabilityCatalog` | Professional identity and offered slots; expands/stages/validates/commits `Schedule` recurrence; atomic `importRows`. |
-| `AppointmentBook` | In-memory reservation ledger; `professionalAvailable`, `patientAvailable`, `reserve`; stores requested appointments only. |
+| `ClinicSystem` | Public synchronized façade; owns the collaborators and injected clock; the single transaction boundary. |
+| `PatientCatalog` | Owns patient registration, lookup, search, and snapshots. |
+| `AvailabilityCatalog` | Owns professional identity and offered slots; validates/expands schedules and stages imports. |
+| `AppointmentBook` | Reserves, looks up, searches and replaces appointments in memory. |
+| `ClinicalRecordCatalog` | Creates a record per patient and stores consultations for that record. |
+| `AuditLog` | Records metadata for confirmation, appointment search, arrival and consultation, with no clinical text. |
 | `CsvAvailabilityStore` | Strict CSV parsing/serialization and filesystem I/O, no business-state mutation. |
 
 | Operation | Actual Java signature and call path |
 |---|---|
-| Search patient (O01 subset) | `ClinicSystem.searchPatient(String query)` -> matching immutable patients. |
+| Search patient (O01 subset) | `ClinicSystem.searchPatient(String query)` → `PatientCatalog.searchPatient` → matching immutable patients. |
 | Search availability (O02 subset) | `searchAvailability(String serviceId, String professionalId, LocalDate from, LocalDate to)` -> catalog slots filtered by duration/future/bounds and `AppointmentBook.professionalAvailable`. |
 | Request appointment (O03 subset) | `requestAppointment(String patientId, String serviceId, String slotId, RequestChannel channel, String referralId)` -> catalog `slot`/`professional`, clock/full-fit/referral checks, book conflict checks, `AppointmentBook.reserve`. Professional, location and start derive from selected slot; they are not repeated caller arguments. |
 | Make availability | `makeAvailability(Schedule schedule)` -> `AvailabilityCatalog.makeAvailability` -> expand recurrence -> `validateNewSlots` -> commit slots and schedule. |
 | Import availability | `importAvailability(Path path)` -> `CsvAvailabilityStore.read` -> `AvailabilityCatalog.importRows` -> staged professional dedupe and slot conflict checks -> commit, return `ImportResult`. |
-| Export availability | `exportAvailability(Path path)` -> `CsvAvailabilityStore.write` with **all** catalog slots/professionals; returns `void`, CLI reports success. |
+| Export availability | `exportAvailability(Path path)` → `CsvAvailabilityStore.write` with **all** catalog slots/professionals; returns `void`, CLI reports success. |
+| Confirm appointment | `confirmAppointment(Session, String)` → updates a requested appointment in `AppointmentBook`. |
+| Search appointments (O04 subset) | `searchAppointment(Session, String, LocalDate)` → delegates patient/date lookup to `AppointmentBook`. |
+| Register arrival (O05 subset) | `registerArrival(Session, String)` → records arrival and staff ID on a confirmed appointment for today. |
+| Record consultation (O07 subset) | `recordConsultation(Session, String, String, String, String, String)` → appends a `Consultation` to the patient's record and replaces the appointment with its completed version. |
 
 Registration methods are `registerPatient`, `registerService`, `registerProfessional`, and `registerReferral`. Snapshot accessors (`patients`, `services`, `professionals`, `slots`, `schedules`, `appointments`, `referrals`) support the state display and tests. These snapshots are immutable lists of immutable records.
 
 ## Verification
 
-`test.sh` compiles production and test sources with Java 17 language/API targeting and `-Xlint:all`, then runs `ClinicSystemTest` with assertions enabled. Explicit check helpers remain active without `-ea`. Tests cover:
-
-- empty boot; registration rejection; optional insurance; patient search and immutable snapshots;
-- professional dedupe; inclusive weekly/monthly recurrence; skipped month days; divisibility/invalid ranges; no partial slots or schedules after a late recurrence collision;
-- service full-interval fit, adjacent endpoints, requested reservations, patient/professional overlap, stale advisory results, shorter-service whole-slot locking;
-- missing/inactive/wrong-patient/wrong-professional/wrong-specialty referrals and valid multi-target referral;
-- injected clock, start exactly now, past starts, booking after time advances;
-- exact supplied sample (eight slots/five professionals), UTF-8 roundtrip, BOM/CRLF/quoted commas/newlines/quotes;
-- malformed and overlapping/duplicate imports with no partial state, including within-file duplicates and attempted import over a booked slot;
-- complete export including reserved slots, and header-only empty export;
-- two concurrent competing requests with exactly one success;
-- real CLI subprocesses: menu/mid-command EOF, malformed number/date recovery, registration, import/search/phone booking.
-
-No real authentication, audit, persistence, resources, waitlists, or clinical operations are asserted by these tests.
+Compile with `-Xlint:all` for compiler diagnostics. The test harness is not included in this delivery. The prototype does not implement production authentication, durable audit, persistence, resource allocation, or waiting-list support.
