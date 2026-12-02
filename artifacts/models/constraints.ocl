@@ -29,6 +29,7 @@ inv BookedAppointmentWithinProfessionalSchedule:
         slot.slotID = self.slotID and
         slot.professionalID = self.professionalID and
         slot.date = self.dateTime.toLocalDate() and
+        slot.date = self.endTime.toLocalDate() and
         slot.startTime <= self.dateTime.toLocalTime() and
         slot.endTime >= self.endTime.toLocalTime() and
         slot.status <> AvailabilitySlotStatus::blocked
