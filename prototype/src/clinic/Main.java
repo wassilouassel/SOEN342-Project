@@ -15,14 +15,17 @@ public final class Main {
     public static void main(String[] args) throws IOException { new Main().run(); }
 
     private void run() throws IOException {
-        System.out.println("Appointment tracking — in-memory Java PoC (not production authentication/audit)");
-        System.out.println("Starts empty. Single Main clinic; times in America/Toronto. Search is advisory.");
+        System.out.println("Appointment tracking — in-memory Java PoC");
+        System.out.println("Starts empty. Single Main clinic; times in America/Toronto. Availability search is advisory.");
+        System.out.println("Workflow operator IDs and roles are simulated; no login. Audit is in-memory only.");
         try {
             while (true) {
                 System.out.println("\n1 Register patient   2 Register service   3 Register professional");
                 System.out.println("4 Make availability  5 Import CSV         6 Export all availability CSV");
                 System.out.println("7 Search patient     8 Search availability 9 Request appointment");
                 System.out.println("10 Show state        11 Register demo referral   0 Exit");
+                System.out.println("12 Confirm appointment   13 Search appointments by patient and date");
+                System.out.println("14 Register arrival      15 Record consultation");
                 String choice = ask("Choice");
                 try {
                     switch (choice) {
@@ -37,8 +40,11 @@ public final class Main {
                         case "8" -> searchAvailability();
                         case "9" -> requestAppointment();
                         case "10" -> showState();
-                        case "11" -> System.out.println(system.registerReferral(ask("Patient ID"), ask("Target professional ID (blank for specialty only)"),
-                                ask("Target specialty (blank for professional only)"), yesNo("Active (y/n)")));
+                        case "11" -> registerReferral();
+                        case "12" -> System.out.println(system.confirmAppointment(staffSession(), ask("Appointment ID")));
+                        case "13" -> print(system.searchAppointment(staffSession(), ask("Patient ID"), date("Clinic date (YYYY-MM-DD)")));
+                        case "14" -> System.out.println(system.registerArrival(staffSession(), ask("Appointment ID")));
+                        case "15" -> recordConsultation();
                         default -> System.out.println("Choose a listed number.");
                     }
                 } catch (ClinicException e) {
@@ -57,6 +63,15 @@ public final class Main {
         String first = ask("First name"), last = ask("Last name");
         LocalDate dob = date("Date of birth (YYYY-MM-DD)");
         System.out.println(system.registerPatient(first, last, dob, ask("Phone"), ask("Insurance/RAMQ number (blank if none)")));
+    }
+
+    private void registerReferral() throws IOException {
+        String patientId = ask("Patient ID");
+        ReferralType type = ReferralType.valueOf(ask("Referral target type (SPECIALTY or PROFESSIONAL)").toUpperCase(Locale.ROOT));
+        String target = ask(type == ReferralType.SPECIALTY ? "Target specialty" : "Target professional ID");
+        Referral referral = system.registerReferral(patientId, type == ReferralType.PROFESSIONAL ? target : null,
+                type == ReferralType.SPECIALTY ? target : null, yesNo("Active (y/n)"));
+        System.out.println("Registered " + referral.referralType() + " referral " + referral.id());
     }
 
     private void makeAvailability() throws IOException {
@@ -89,6 +104,20 @@ public final class Main {
         Appointment result = system.requestAppointment(patient, service, slot, channel, ask("Referral ID (blank if none)"));
         System.out.println(result);
         System.out.println("Requested by staff, NOT confirmed. Whole slot reserved; no automatic confirmation.");
+    }
+
+    private Session staffSession() throws IOException {
+        return new Session(ask("Simulated administrative staff ID"), Role.ADMINISTRATIVE_STAFF);
+    }
+
+    private void recordConsultation() throws IOException {
+        Session session = new Session(ask("Simulated healthcare professional ID (assigned professional ID)"),
+                Role.HEALTHCARE_PROFESSIONAL);
+        Consultation consultation = system.recordConsultation(session, ask("Appointment ID"),
+                ask("Observations (optional)"), ask("Diagnoses (optional)"),
+                ask("Treatment recommendations (optional)"), ask("Follow-up requirements (optional)"));
+        System.out.println("Recorded consultation " + consultation.id() + " for appointment "
+                + consultation.appointmentId() + "; status=" + AppointmentStatus.COMPLETED);
     }
 
     private void showState() {
