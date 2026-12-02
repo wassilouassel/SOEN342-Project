@@ -71,12 +71,7 @@ The two views together cover the three critical interaction diagrams:
 
 ## Functional Java PoC
 
-See [prototype/README.md](../../prototype/README.md) for exact input steps, sample files and limitations.
-
-```bash
-./prototype/test.sh
-./prototype/run.sh
-```
+The following table describes the earlier proof of concept, not source distributed on this branch.
 
 | Conceptual SSD operation | Java mapping |
 |---|---|
@@ -111,7 +106,6 @@ The sample appointment/waiting-patient tables illustrate possible datasets. Only
 
 ## Checks and rendering
 
-- `./prototype/test.sh`: **86 checks**, including booking conflicts, recurrence, CSV validation/roundtrip, future-time revalidation and CLI behaviour.
 - Java sources target Java 17 with `--release 17`; executed on available JDK 27, not separately on a JDK 17 runtime.
 - All diagram sources are rendered to PNG and SVG; local documentation links and shell syntax are checked.
 

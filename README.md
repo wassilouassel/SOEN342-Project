@@ -20,16 +20,6 @@ Start with **[the iteration-2 delivery guide](docs/iteration-2/README.md)** for 
 - **Partial class diagrams:** [scheduling and arrival/consultation design views](diagrams/iteration-2/design/).
 - **Rendered diagrams:** [PNG and SVG files](diagrams/iteration-2/rendered/).
 - **Contracts:** [iteration-2 additions and amendments](docs/iteration-2/operation-contracts-additions.md).
-- **Java CLI PoC:** [source, examples and instructions](prototype/README.md). Booking, availability search, recurring availability creation and CSV import/export; no external Java dependencies or database.
-
-With a JDK supporting Java 17 or later:
-
-```bash
-./prototype/test.sh
-./prototype/run.sh
-```
-
-The prototype starts empty. Waitlists/resources are covered by analysis diagrams and SSDs; their detailed design is deferred as suggested by the assignment. Arrival/consultation have interaction and class designs but are not implemented PoC features. Production authentication/audit are not implemented. Use synthetic patient data only.
 
 To regenerate diagrams: `./tools/render-diagrams.sh svg` (requires PlantUML installed or `PLANTUML_JAR` pointing to a local JAR).
 
