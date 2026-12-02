@@ -1,0 +1,59 @@
+-- 1. Appointment start time earlier than end time
+context Appointment
+inv ValidAppointmentTimeRange:
+    self.dateTime < self.endTime
+
+-- 2. Referral identifies a referring professional
+context Referral
+inv ReferralHasReferringProfessional:
+    self.referringProfessionalID <> null and self.referringProfessionalID.size() > 0
+
+-- 3. Referral identifies exactly one target: a specialty or a professional.
+-- requestedSpecialty is derived from the optional linked Specialty.
+context Referral
+inv ReferralHasRequestedTarget:
+    if self.requestedSpecialty.oclIsUndefined() then
+        if self.requestedProfessionalID.oclIsUndefined() then false
+        else self.requestedProfessionalID.size() > 0 endif
+    else
+        self.requestedSpecialty.size() > 0 and self.requestedProfessionalID.oclIsUndefined()
+    endif
+
+-- 4. Booked appointment within assigned professional's schedule availability
+context Appointment
+inv BookedAppointmentWithinProfessionalSchedule:
+    (self.status = AppointmentStatus::requested or
+     self.status = AppointmentStatus::confirmed or
+     self.status = AppointmentStatus::rescheduled) implies
+    AvailabilitySlot.allInstances()->exists(slot |
+        slot.slotID = self.slotID and
+        slot.professionalID = self.professionalID and
+        slot.date = self.dateTime.toLocalDate() and
+        slot.startTime <= self.dateTime.toLocalTime() and
+        slot.endTime >= self.endTime.toLocalTime() and
+        slot.status <> AvailabilitySlotStatus::blocked
+    )
+
+-- 5. No professional double-booking
+context ClinicProfessional
+inv NoProfessionalDoubleBooking:
+    let activeAppts : Set(Appointment) =
+        Appointment.allInstances()->select(a |
+            a.professionalID = self.professionalID and
+            a.status <> AppointmentStatus::cancelled
+        ) in
+    activeAppts->forAll(a1, a2 |
+        a1 <> a2 implies (a1.endTime <= a2.dateTime or a2.endTime <= a1.dateTime)
+    )
+
+-- 6. No resource double-booking
+context Resource
+inv NoResourceDoubleBooking:
+    let activeAppts : Set(Appointment) =
+        Appointment.allInstances()->select(a |
+            a.resources->includes(self) and
+            a.status <> AppointmentStatus::cancelled
+        ) in
+    activeAppts->forAll(a1, a2 |
+        a1 <> a2 implies (a1.endTime <= a2.dateTime or a2.endTime <= a1.dateTime)
+    )
