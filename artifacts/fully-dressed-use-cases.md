@@ -1,6 +1,6 @@
 # Appointment Tracking System — fully dressed use cases
 
-These are black-box narratives: they describe what actors and the system do, not the messages or implementation inside the system. Cases 1–7 cover the seven existing SSDs. Cases 8–10 cover additional critical goals marked in the [Iteration 3 use-case diagram](use-cases/use-case-diagram.png). Case 11 covers the new iCalendar export. These narratives do not imply that every operation is implemented. See the [operation inventory and contracts](system-operations-and-contracts.md) for signatures, guard conditions, and prototype coverage.
+These are black-box narratives: they describe what actors and the system do, not the messages or implementation inside the system. Cases 1–7 cover the seven existing SSDs. Cases 8–10 cover additional critical goals marked in the [Iteration 3 use-case diagram](use-cases/use-case-diagram.png). Case 11 covers the new iCalendar export. See the [operation inventory and contracts](system-operations-and-contracts.md) for guard conditions and the [CLI walkthrough](../README.md#cli-walkthrough) for the implemented interface.
 
 **Scope:** Appointment Tracking System, Iteration 3. Billing, payments, structured prescriptions, and transfer to RAMQ or pharmacies are out of scope. All cases are user-goal level except Search Patient (an included subfunction). Actors are signed in and act within their authorized scope. A patient sees only their own information; staff receive scheduling and identity information, not clinical content. For an operation that requires audit, failure to retain the audit record prevents the business change or disclosure. The minimum guarantees below apply per operation: later failures do not undo a prior successful operation.
 
@@ -171,7 +171,7 @@ These are black-box narratives: they describe what actors and the system do, not
 - **Primary actor:** Administrative Staff.
 - **Stakeholders and interests:** Staff want to exchange availability definitions in a known format; the clinic wants all-or-nothing import without disturbing bookings; patients need their booking and clinical data excluded from interchange.
 - **Trigger:** Staff receives an availability file to load or needs a full availability extract for another system.
-- **Preconditions:** Staff is authorized for the requested file operation and can supply the appropriate path. No prior import or database startup is required for export.
+- **Preconditions:** Staff is authorized for the requested file operation and can supply the appropriate path. Export can run as soon as the application opens; no prior import is required.
 - **Minimum guarantee:** A failed import leaves professionals, slots, and appointments as before. Export does not change them, even if writing fails; a successful import is not undone by a later export failure.
 - **Success guarantee:** Import creates only new professional identities as needed and valid one-off availability slots; export writes all slot definitions, including past or booked ones, in the same format, without patient or booking data.
 
@@ -214,10 +214,10 @@ These are black-box narratives: they describe what actors and the system do, not
 
 ## 9. Issue Referral
 
-- **Status:** Analysis derived from the Iteration 3 use-case diagram, referral model, and [constraints](models/constraints.ocl); no issuance workflow is demonstrated by the prototype's demo referral registration.
+- **Status:** Analysis derived from the Iteration 3 use-case diagram, referral model, and [constraints](models/constraints.ocl). CLI command 11 issues a referral; 23 updates its status.
 - **Primary actor:** Authorized Healthcare Professional.
 - **Stakeholders and interests:** The patient needs a usable referral for appropriate care; the referring professional needs the record attributed to them; booking staff need to validate the target without seeing the clinical reason.
-- **Trigger:** The professional determines that the patient should be referred to a specialty or a particular professional.
+- **Trigger:** The referring professional determines that the patient should be referred to a specialty or a clinic professional. The local CLI also supports a registered external issuer, without granting access to the clinic's records.
 - **Preconditions:** The patient and referring professional are identified; the actor has authority to issue the referral for that patient.
 - **Minimum guarantee:** A rejection creates no referral and changes no booking or existing referral; no clinical detail is exposed to staff.
 - **Success guarantee:** A referral identifies the patient, the referring professional, and exactly one requested specialty or professional. Issuance itself creates no appointment.
@@ -236,7 +236,7 @@ These are black-box narratives: they describe what actors and the system do, not
 
 ## 10. Manage Professional Availability
 
-- **Status:** Iteration 3 marks this broader goal as critical. This narrative covers reviewing offerings and the known creation path. Detailed professional privileges and whether an actor may edit, block, or delete existing slots are not specified. The distinct review operation is a proposed analysis interface, not demonstrated.
+- **Status:** Iteration 3 marks this broader goal as critical. This narrative covers reviewing offerings and the known creation path. Detailed professional privileges and whether an actor may edit, block, or delete existing slots are not specified. CLI command 22 reviews published offerings without changing them.
 - **Primary actors:** Administrative Staff and Healthcare Professional, within their permitted scope. The existing Make Availability SSD specifically assigns creation to staff.
 - **Stakeholders and interests:** Staff and professionals need an accurate view of offerings, separate from patient details; the clinic cannot invalidate existing non-cancelled appointments through availability changes.
 - **Trigger:** Staff or a professional needs to review availability for a professional and date range, or staff needs to publish new offerings.
@@ -264,14 +264,14 @@ These are black-box narratives: they describe what actors and the system do, not
 - **Stakeholders and interests:** Patients and professionals want appointments in an external calendar without transferring confidential records; staff need an export they can verify and share with the intended recipient.
 - **Trigger:** Staff requests an `.ics` file for a professional, patient, or referral type.
 - **Preconditions:** Staff is authorized to export the selected appointments and has selected exactly one criterion and an output destination.
-- **Minimum guarantee:** No clinical notes, diagnoses, insurance details, or RAMQ numbers are included. Professional exports also omit patient names. An unsuccessful export does not modify any appointment.
-- **Success guarantee:** The `.ics` file contains only matching booked, non-cancelled appointments starting on or after the requested clinic-local date, or today if no date was supplied.
+- **Minimum guarantee:** No clinical notes, diagnoses, insurance details, or RAMQ numbers are included. Professional and referral-type exports also omit patient names. An unsuccessful export does not modify any appointment.
+- **Success guarantee:** The `.ics` file contains only matching requested, confirmed, and rescheduled appointments starting on or after the requested clinic-local date, or today if no date was supplied. Completed and cancelled appointments are excluded.
 
 **Main success scenario**
 
 1. Staff selects a professional, patient, or referral type (`SPECIALTY` or `PROFESSIONAL`), an optional start date, and the destination.
-2. The system validates the selection and retrieves matching appointments for the date range, excluding cancellations.
-3. The system creates calendar events using only permitted scheduling fields and writes the `.ics` file.
+2. The system validates the selection and retrieves matching active bookings for the date range.
+3. The system prepares events using only permitted scheduling fields. After the preparation audit commits, it writes the `.ics` file by atomic replacement.
 4. The system reports the export result. Importing the file into an external calendar is outside the system.
 
 **Extensions / alternatives**
