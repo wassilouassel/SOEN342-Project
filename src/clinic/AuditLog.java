@@ -15,8 +15,10 @@ final class AuditLog {
 
     void reject(String actor, String operation, String failureCode, String patientId, String appointmentId) {
         var appointments = db.rows("SELECT patientID FROM Appointments WHERE appointmentID = ?", appointmentId);
+        // A resolved appointment's owner is authoritative; a submitted patient identity
+        // (for example, a patient acting on someone else's appointment) is only the actor.
         if (appointments.isEmpty()) appointmentId = null;
-        else if (patientId == null) patientId = appointments.get(0).text("patientID");
+        else patientId = appointments.get(0).text("patientID");
         if (db.rows("SELECT 1 FROM Patients WHERE patientID = ?", patientId).isEmpty()) patientId = null;
         record(actor, operation, "REJECTED", failureCode, patientId, appointmentId);
     }
