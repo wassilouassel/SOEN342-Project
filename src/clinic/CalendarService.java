@@ -3,6 +3,7 @@ package clinic;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -17,13 +18,19 @@ import static clinic.Domain.Session;
 
 public final class CalendarService {
     record PreparedExport(Path destination, int eventCount, ExportFile.Publication publication) {}
+    record CalendarPublication(ICalGateway gateway, List<ICalEventData> events, Instant stamp, Path destination)
+            implements ExportFile.Publication {
+        @Override public void publish() throws IOException { gateway.writeCalendar(events, stamp, destination); }
+    }
 
     private final Db db;
     private final Clock clock;
+    private final PatientCatalog patients;
     private final ICalGateway gateway = new ICalExporter();
 
-    CalendarService(Db db, Clock clock) {
+    CalendarService(Db db, Clock clock, PatientCatalog patients) {
         this.db = db;
+        this.patients = patients;
         this.clock = clock.withZone(ClinicSystem.CLINIC_ZONE);
     }
 
@@ -62,10 +69,8 @@ public final class CalendarService {
                 predicate = "a.professionalID = ?";
             }
             case PATIENT -> {
-                List<Db.Row> patients = db.rows("SELECT firstName, lastName FROM Patients WHERE patientID = ?", value);
-                if (patients.isEmpty()) throw new ClinicException("notFound", "Unknown patient");
-                Db.Row patient = patients.get(0);
-                summary += " - " + patient.text("firstName") + " " + patient.text("lastName");
+                var patient = patients.findPatient(value).orElseThrow(() -> new ClinicException("notFound", "Unknown patient"));
+                summary += " - " + patient.firstName() + " " + patient.lastName();
                 predicate = "a.patientID = ?";
             }
             case REFERRAL_TYPE -> {
@@ -112,6 +117,6 @@ public final class CalendarService {
         }
         var data = List.copyOf(events);
         var stamp = clock.instant();
-        return new PreparedExport(target, data.size(), () -> gateway.writeCalendar(data, stamp, target));
+        return new PreparedExport(target, data.size(), new CalendarPublication(gateway, data, stamp, target));
     }
 }

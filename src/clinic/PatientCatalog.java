@@ -4,29 +4,29 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import clinic.Domain.Role;
 import clinic.Domain.Session;
 import static clinic.Domain.text;
 
 /** Patient identity and registration. Search projects only scheduling-safe fields. */
 final class PatientCatalog {
-    record PatientMatch(String id, String firstName, String lastName, LocalDate dateOfBirth) {}
+    record Patient(String id, String firstName, String lastName, LocalDate dateOfBirth) {}
     private final Db db;
     private final Clock clock;
 
     PatientCatalog(Db db, Clock clock) { this.db = db; this.clock = clock; }
 
-    PatientMatch registerPatient(String first, String last, LocalDate birth, String phone, String insurance, String coverage) {
+    Patient registerPatient(String first, String last, LocalDate birth, String phone, String insurance, String coverage) {
         return save(null, first, last, birth, phone, insurance, coverage);
     }
 
-    PatientMatch updatePatient(String id, String first, String last, LocalDate birth, String phone, String insurance, String coverage) {
-        if (db.rows("SELECT 1 FROM Patients WHERE patientID = ?", id).isEmpty())
-            throw new ClinicException("notFound", "Patient not found");
+    Patient updatePatient(String id, String first, String last, LocalDate birth, String phone, String insurance, String coverage) {
+        patient(id);
         return save(id, first, last, birth, phone, insurance, coverage);
     }
 
-    private PatientMatch save(String id, String first, String last, LocalDate birth, String phone, String insurance, String coverage) {
+    private Patient save(String id, String first, String last, LocalDate birth, String phone, String insurance, String coverage) {
         first = text(first, "First name"); last = text(last, "Last name"); phone = text(phone, "Phone");
         insurance = optional(insurance);
         if (birth == null || birth.getYear() < 1 || birth.getYear() > 9999 || birth.isAfter(LocalDate.now(clock)))
@@ -53,10 +53,10 @@ final class PatientCatalog {
                     WHERE patientID=?
                     """, first, last, birth.toString(), phone, insurance, coverage, id);
         }
-        return new PatientMatch(id, first, last, birth);
+        return new Patient(id, first, last, birth);
     }
 
-    List<PatientMatch> searchPatient(Session session, String first, String last, LocalDate birth, String phone, String insurance) {
+    List<Patient> searchPatient(Session session, String first, String last, LocalDate birth, String phone, String insurance) {
         if (session == null || session.role() != Role.ADMINISTRATIVE_STAFF
                 || session.actorId() == null || session.actorId().isBlank())
             throw new ClinicException("accessDenied", "Administrative staff required");
@@ -79,12 +79,22 @@ final class PatientCatalog {
                 .map(PatientCatalog::match).toList();
     }
 
+    /** Scheduling-safe lookup shared by every class that needs a known patient. */
+    Patient patient(String id) {
+        return findPatient(id).orElseThrow(() -> new ClinicException("notFound", "Patient not found"));
+    }
+
+    Optional<Patient> findPatient(String id) {
+        return db.rows("SELECT patientID, firstName, lastName, dateOfBirth FROM Patients WHERE patientID = ?", id)
+                .stream().map(PatientCatalog::match).findFirst();
+    }
+
     private static boolean containsName(String value, String fragment) {
         return fragment == null || value.toLowerCase(Locale.ROOT).contains(fragment.toLowerCase(Locale.ROOT));
     }
 
-    private static PatientMatch match(Db.Row row) {
-        return new PatientMatch(row.text("patientID"), row.text("firstName"), row.text("lastName"),
+    private static Patient match(Db.Row row) {
+        return new Patient(row.text("patientID"), row.text("firstName"), row.text("lastName"),
                 LocalDate.parse(row.text("dateOfBirth")));
     }
 

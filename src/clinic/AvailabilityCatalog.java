@@ -1,6 +1,7 @@
 package clinic;
 
 import clinic.Domain.*;
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.*;
@@ -16,9 +17,15 @@ final class AvailabilityCatalog {
         CreatedAvailability { slots = List.copyOf(slots); }
     }
     record Offering(AvailabilitySlot slot, String scheduleId, String status) {}
-    record ReferralStatus(String id, ReferralType targetKind, boolean active) {}
-    record ReferralChange(String patientId, ReferralStatus status) {}
+    record Referral(String id, ReferralType targetKind, boolean active) {}
+    record ReferralChange(String patientId, Referral status) {}
     record PreparedAvailabilityExport(int slots, ExportFile.Publication publication) {}
+    record AvailabilityCsvContent(String csv) implements ExportFile.Content {
+        @Override public void write(BufferedWriter output) throws IOException { output.write(csv); }
+    }
+    record AvailabilityPublication(Path target, ExportFile.Content content) implements ExportFile.Publication {
+        @Override public void publish() throws IOException { ExportFile.replace(target, content); }
+    }
 
     private static final String IMPORT_LICENSE_PREFIX = "CSV-IMPORT:";
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
@@ -28,9 +35,10 @@ final class AvailabilityCatalog {
             """;
     private final Db db;
     private final Clock clock;
+    private final PatientCatalog patients;
     private final CsvAvailabilityStore csv = new CsvAvailabilityStore();
 
-    AvailabilityCatalog(Db db, Clock clock) { this.db = db; this.clock = clock; }
+    AvailabilityCatalog(Db db, Clock clock, PatientCatalog patients) { this.db = db; this.clock = clock; this.patients = patients; }
 
     private List<ClinicProfessional> professionals() {
         return db.rows(PROFESSIONALS + " ORDER BY professionalID").stream().map(AvailabilityCatalog::professionalRow).toList();
@@ -169,12 +177,12 @@ final class AvailabilityCatalog {
     CreatedAvailability makeAvailability(Schedule schedule) {
         if (schedule == null) throw new ClinicException("invalidInput", "Schedule is required");
         professional(schedule.professionalId());
-        validateDates(schedule.from(), schedule.to());
-        if (ChronoUnit.DAYS.between(schedule.from(), schedule.to()) > 3660)
+        validateDates(schedule.effectiveFrom(), schedule.effectiveTo());
+        if (ChronoUnit.DAYS.between(schedule.effectiveFrom(), schedule.effectiveTo()) > 3660)
             throw new ClinicException("invalidInput", "Date range cannot exceed 3661 inclusive days");
-        if (schedule.recurrence() == null || !minutePrecision(schedule.start()) || !minutePrecision(schedule.end())
-                || !schedule.start().isBefore(schedule.end()) || schedule.slotMinutes() <= 0
-                || Duration.between(schedule.start(), schedule.end()).toMinutes() % schedule.slotMinutes() != 0)
+        if (schedule.recurrence() == null || !minutePrecision(schedule.startTime()) || !minutePrecision(schedule.endTime())
+                || !schedule.startTime().isBefore(schedule.endTime()) || schedule.slotMinutes() <= 0
+                || Duration.between(schedule.startTime(), schedule.endTime()).toMinutes() % schedule.slotMinutes() != 0)
             throw new ClinicException("invalidInput", "Use ordered minute-precision times and a positive slot duration dividing the window");
         if (schedule.recurrence() == Recurrence.WEEKLY && schedule.weekdays().isEmpty()
                 || schedule.recurrence() == Recurrence.MONTHLY && (schedule.dayOfMonth() == null
@@ -184,19 +192,19 @@ final class AvailabilityCatalog {
         db.exec("""
                 INSERT INTO Schedules (scheduleID,professionalID,validFrom,validTo,recurrence,weekdays,dayOfMonth,startTime,endTime,slotMinutes)
                 VALUES (?,?,?,?,?,?,?,?,?,?)
-                """, id, schedule.professionalId(), schedule.from().toString(), schedule.to().toString(),
+                """, id, schedule.professionalId(), schedule.effectiveFrom().toString(), schedule.effectiveTo().toString(),
                 schedule.recurrence().name(), schedule.recurrence() == Recurrence.WEEKLY
                         ? schedule.weekdays().stream().sorted().map(DayOfWeek::name).collect(Collectors.joining(",")) : "",
                 schedule.recurrence() == Recurrence.MONTHLY ? schedule.dayOfMonth() : null,
-                TIME.format(schedule.start()), TIME.format(schedule.end()), schedule.slotMinutes());
+                TIME.format(schedule.startTime()), TIME.format(schedule.endTime()), schedule.slotMinutes());
         List<AvailabilitySlot> slots = new ArrayList<>();
-        for (LocalDate day = schedule.from(); !day.isAfter(schedule.to()); day = day.plusDays(1)) {
+        for (LocalDate day = schedule.effectiveFrom(); !day.isAfter(schedule.effectiveTo()); day = day.plusDays(1)) {
             boolean matches = schedule.recurrence() == Recurrence.WEEKLY ? schedule.weekdays().contains(day.getDayOfWeek())
                     : day.getDayOfMonth() == schedule.dayOfMonth();
             if (!matches) continue;
             // Generated slots partition the window, so checking once per day suffices.
-            checkOverlap(schedule.professionalId(), day, schedule.start(), schedule.end());
-            for (LocalTime start = schedule.start(); start.isBefore(schedule.end()); start = start.plusMinutes(schedule.slotMinutes())) {
+            checkOverlap(schedule.professionalId(), day, schedule.startTime(), schedule.endTime());
+            for (LocalTime start = schedule.startTime(); start.isBefore(schedule.endTime()); start = start.plusMinutes(schedule.slotMinutes())) {
                 slots.add(insertSlot(schedule.professionalId(), id, day, start, start.plusMinutes(schedule.slotMinutes())));
             }
         }
@@ -264,16 +272,16 @@ final class AvailabilityCatalog {
             db.protectDestination(target);
             List<AvailabilitySlot> slots = slots();
             String content = csv.format(slots, professionals());
-            return new PreparedAvailabilityExport(slots.size(), () -> ExportFile.replace(target, out -> out.write(content)));
+            return new PreparedAvailabilityExport(slots.size(), new AvailabilityPublication(target, new AvailabilityCsvContent(content)));
         } catch (IOException | ClinicException e) {
             throw new ClinicException("exportFailed", "Choose a writable availability CSV destination that is not a database, and verify profiles are complete");
         }
     }
 
-    ReferralStatus issueReferral(Session session, String patientId, ReferralType kind, String target,
-                                 String reason, Integer priority) {
+    Referral issueReferral(Session session, String patientId, ReferralType kind, String target,
+                           String reason, Integer priority) {
         String issuer = referralIssuer(session);
-        required(db.rows("SELECT patientID FROM Patients WHERE patientID=?", patientId), "Patient", patientId);
+        if (patients.findPatient(patientId).isEmpty()) throw new ClinicException("notFound", "Patient not found: " + patientId);
         if (kind == null) throw new ClinicException("invalidInput", "Referral target kind is required");
         reason = text(reason, "Clinical reason");
         if (priority != null && priority <= 0) throw new ClinicException("invalidInput", "Referral priority must be positive");
@@ -288,7 +296,7 @@ final class AvailabilityCatalog {
                 VALUES (?,?,?,?,?,?,?,1)
                 """, id, patientId, issuer, targetProfessional, targetSpecialty, LocalDate.now(clock).toString(), reason);
         if (priority != null) db.exec("INSERT INTO ReferralPriorities (referralID, priority) VALUES (?,?)", id, priority);
-        return new ReferralStatus(id, kind, true);
+        return new Referral(id, kind, true);
     }
     ReferralChange updateReferralStatus(Session session, String id, boolean active) {
         String issuer = referralIssuer(session);
@@ -296,7 +304,7 @@ final class AvailabilityCatalog {
         if (!issuer.equals(row.text("referringProfessionalID")))
             throw new ClinicException("accessDenied", "Only the referring professional can change referral status");
         db.exec("UPDATE Referrals SET active=? WHERE referralID=?", active ? 1 : 0, id);
-        return new ReferralChange(row.text("patientID"), new ReferralStatus(id, ReferralType.valueOf(row.text("referralType")), active));
+        return new ReferralChange(row.text("patientID"), new Referral(id, ReferralType.valueOf(row.text("referralType")), active));
     }
     private String referralIssuer(Session session) {
         if (session == null || session.role() != Role.HEALTHCARE_PROFESSIONAL || session.actorId() == null

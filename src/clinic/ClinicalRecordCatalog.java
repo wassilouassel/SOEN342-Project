@@ -11,7 +11,7 @@ final class ClinicalRecordCatalog {
     record AppointmentMatch(String appointmentId, String serviceId, String professionalId,
                             String location, String dateTime, String status, String arrivalTime) {}
     record Arrival(String appointmentId, String arrivalTime, String status) {}
-    record ConsultationReceipt(String consultationId, String appointmentId, String status) {}
+    record Consultation(String consultationId, String appointmentId, String status) {}
     record ConsultationDetails(String consultationId, String appointmentId, String observations,
                                String diagnoses, String treatmentRecommendations,
                                String followUpRequirements, String additionalNotes) {}
@@ -23,12 +23,14 @@ final class ClinicalRecordCatalog {
     private final Db db;
     private final Clock clock;
     private final AppointmentBook book;
+    private final PatientCatalog patients;
     private final AuditLog audit;
 
-    ClinicalRecordCatalog(Db db, Clock clock, AppointmentBook book) {
+    ClinicalRecordCatalog(Db db, Clock clock, AppointmentBook book, PatientCatalog patients) {
         this.db = db;
         this.clock = clock;
         this.book = book;
+        this.patients = patients;
         this.audit = new AuditLog(db, clock);
     }
 
@@ -65,7 +67,7 @@ final class ClinicalRecordCatalog {
         return new Arrival(appointmentId, arrival, "confirmed");
     }
 
-    ConsultationReceipt recordConsultation(Session session, String appointmentId, String observations,
+    Consultation recordConsultation(Session session, String appointmentId, String observations,
             String diagnoses, String treatmentRecommendations, String followUpRequirements, String additionalNotes) {
         String actor = requireProfessional(session);
         Db.Row appointment = appointment(appointmentId);
@@ -92,7 +94,7 @@ final class ClinicalRecordCatalog {
         db.exec("UPDATE Appointments SET status = 'completed', notes = ? WHERE appointmentID = ?",
                 optional(additionalNotes), appointmentId);
         audit.record(actor, "recordConsultation", "SUCCESS", null, patientId, appointmentId);
-        return new ConsultationReceipt(id, appointmentId, "completed");
+        return new Consultation(id, appointmentId, "completed");
     }
 
     RecordView viewClinicalRecord(Session session, String patientId) {
@@ -155,8 +157,7 @@ final class ClinicalRecordCatalog {
     }
 
     private void requirePatient(String patientId) {
-        if (db.rows("SELECT 1 FROM Patients WHERE patientID = ?", patientId).isEmpty())
-            throw new ClinicException("notFound", "Patient not found");
+        patients.patient(patientId);
     }
 
     private void requireRecord(String patientId) {

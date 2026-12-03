@@ -15,19 +15,21 @@ final class AppointmentBook {
     private final Db db;
     private final Clock clock;
     private final AvailabilityCatalog catalog;
+    private final PatientCatalog patients;
 
-    AppointmentBook(Db db, Clock clock, AvailabilityCatalog catalog) {
+    AppointmentBook(Db db, Clock clock, AvailabilityCatalog catalog, PatientCatalog patients) {
         this.db = db;
         this.clock = clock;
         this.catalog = catalog;
+        this.patients = patients;
     }
 
     record Resource(String id, String type, String name, String status, String roleType) {}
-    record WaitEntry(String id, String patientId, String serviceId, String professionalId, String specialtyId,
-                     LocalDate from, LocalDate to, String referralId, int priorityRank, String status) {}
+    record WaitingListEntry(String id, String patientId, String serviceId, String professionalId, String specialtyId,
+                            LocalDate from, LocalDate to, String referralId, int priorityRank, String status) {}
     record Cancellation(String appointmentId, String patientId, AppointmentStatus status,
-                        String releasedSlotId, List<WaitEntry> eligibleEntries) {}
-    record Offer(String entryId, String slotId, String patientId, String outcome, Appointment appointment) {}
+                        String releasedSlotId, List<WaitingListEntry> eligibleEntries) {}
+    record WaitingListContact(String entryId, String slotId, String patientId, String outcome, Appointment appointment) {}
     private record Opening(AvailabilitySlot slot, String specialtyId, String status) {}
     private record Allocation(Opening opening, LocalDateTime end, List<String> resources) {}
 
@@ -40,7 +42,7 @@ final class AppointmentBook {
         return result.get(0);
     }
     private void patient(String id) {
-        row("Patient", "SELECT patientID FROM Patients WHERE patientID = ?", text(id, "Patient ID"));
+        patients.patient(text(id, "Patient ID"));
     }
     private MedicalService service(String id) {
         return catalog.service(text(id, "Service ID"));
@@ -59,12 +61,12 @@ final class AppointmentBook {
                 r.text("professionalID"), r.text("location"), r.text("slotID"), LocalDateTime.parse(r.text("dateTime")),
                 LocalDateTime.parse(r.text("endTime")), AppointmentStatus.valueOf(r.text("status").toUpperCase(Locale.ROOT)),
                 r.text("requestedBy"), RequestChannel.valueOf(r.text("channel")), r.text("referralID"),
-                arrival == null ? null : LocalDateTime.parse(arrival), r.text("staffActorID"));
+                arrival == null ? null : LocalDateTime.parse(arrival), r.text("staffActorID"), r.text("notes"));
     }
     private Appointment find(String id) {
         return appointment(row("Appointment", """
                 SELECT a.appointmentID, a.patientID, a.serviceID, a.professionalID, a.location, a.slotID,
-                       a.dateTime, a.endTime, a.status, a.requestedBy, a.channel, a.referralID, a.arrivalTime, ar.staffActorID
+                       a.dateTime, a.endTime, a.status, a.requestedBy, a.channel, a.referralID, a.arrivalTime, ar.staffActorID, a.notes
                 FROM Appointments a LEFT JOIN AppointmentArrivals ar USING (appointmentID) WHERE a.appointmentID = ?
                 """, text(id, "Appointment ID")));
     }
@@ -186,7 +188,7 @@ final class AppointmentBook {
         entryId = optional(entryId);
         referralId = optional(referralId);
         if (entryId != null) {
-            WaitEntry w = entry(entryId);
+            WaitingListEntry w = entry(entryId);
             if (referralId == null) referralId = w.referralId();
             if (!w.patientId().equals(patientId) || !matches(w, serviceId, o)
                     || (w.referralId() != null && !w.referralId().equals(referralId)))
@@ -296,19 +298,19 @@ final class AppointmentBook {
     }
 
     private static LocalDate date(String value) { return value == null ? null : LocalDate.parse(value); }
-    private static WaitEntry entry(Db.Row r) {
-        return new WaitEntry(r.text("entryID"), r.text("patientID"), r.text("serviceID"), r.text("professionalID"),
+    private static WaitingListEntry entry(Db.Row r) {
+        return new WaitingListEntry(r.text("entryID"), r.text("patientID"), r.text("serviceID"), r.text("professionalID"),
                 r.text("targetSpecialtyID"), date(r.text("fromDate")), date(r.text("toDate")), r.text("referralID"),
                 r.integer("priorityRank"), r.text("status"));
     }
-    private WaitEntry entry(String id) { return entry(row("Waiting-list entry", ENTRY_SQL + " WHERE e.entryID = ?", id)); }
-    WaitEntry joinWaitingList(Session actor, String patient, String service, String professional, String specialty,
-                              LocalDate from, LocalDate to, String referral) {
+    private WaitingListEntry entry(String id) { return entry(row("Waiting-list entry", ENTRY_SQL + " WHERE e.entryID = ?", id)); }
+    WaitingListEntry joinWaitingList(Session actor, String patient, String service, String professional, String specialty,
+                                     LocalDate from, LocalDate to, String referral) {
         staff(actor);
         return joinOwnWaitingList(patient, service, professional, specialty, from, to, referral);
     }
-    WaitEntry joinOwnWaitingList(String patient, String serviceId, String professional, String specialtyName,
-                                 LocalDate from, LocalDate to, String referralId) {
+    WaitingListEntry joinOwnWaitingList(String patient, String serviceId, String professional, String specialtyName,
+                                        LocalDate from, LocalDate to, String referralId) {
         patient(patient);
         MedicalService service = service(serviceId);
         professional = optional(professional);
@@ -344,30 +346,30 @@ final class AppointmentBook {
                 id, professional, from == null ? null : from.toString(), to == null ? null : to.toString(), referralId);
         return entry(id);
     }
-    private static boolean active(WaitEntry w) {
+    private static boolean active(WaitingListEntry w) {
         return Set.of("waiting", "offered", "declined").contains(w.status());
     }
-    private static boolean matches(WaitEntry w, String serviceId, Opening o) {
+    private static boolean matches(WaitingListEntry w, String serviceId, Opening o) {
         LocalDate day = o.slot().start().toLocalDate();
         return active(w) && w.serviceId().equals(serviceId)
                 && (w.professionalId() == null || w.professionalId().equals(o.slot().professionalId()))
                 && (w.specialtyId() == null || w.specialtyId().equals(o.specialtyId()))
                 && (w.from() == null || (!day.isBefore(w.from()) && !day.isAfter(w.to())));
     }
-    WaitEntry changeWaitingListPriority(Session actor, String id, int rank) {
+    WaitingListEntry changeWaitingListPriority(Session actor, String id, int rank) {
         staff(actor);
         if (!active(entry(id))) throw error("invalidState", "Entry is no longer eligible");
         if (rank <= 0) throw error("invalidInput", "Rank must be positive");
         db.exec("UPDATE WaitingListPreferences SET priorityRank = ? WHERE entryID = ?", rank, id);
         return entry(id);
     }
-    WaitEntry removeWaitingListEntry(Session actor, String id) {
+    WaitingListEntry removeWaitingListEntry(Session actor, String id) {
         staff(actor);
         if (!active(entry(id))) throw error("invalidState", "Entry is no longer eligible");
         db.exec("UPDATE WaitingListEntries SET status = 'removed' WHERE entryID = ?", id);
         return entry(id);
     }
-    private List<WaitEntry> candidates(MedicalService service, Opening o) {
+    private List<WaitingListEntry> candidates(MedicalService service, Opening o) {
         return db.rows(ENTRY_SQL + " WHERE e.serviceID = ? ORDER BY w.priorityRank, e.createdAt, e.entryID", service.id())
                 .stream().map(AppointmentBook::entry).filter(w -> matches(w, service.id(), o))
                 .filter(w -> eligible(() -> {
@@ -375,7 +377,7 @@ final class AppointmentBook {
                     offerReferral(w, service, o);
                 })).toList();
     }
-    private String offerReferral(WaitEntry w, MedicalService service, Opening opening) {
+    private String offerReferral(WaitingListEntry w, MedicalService service, Opening opening) {
         String id = w.referralId();
         if (id == null && service.requiresReferral()) {
             List<Db.Row> matches = db.rows("""
@@ -407,7 +409,7 @@ final class AppointmentBook {
         return new Cancellation(a.id(), a.patientId(), AppointmentStatus.CANCELLED,
                 staff ? a.slotId() : null, staff ? candidates(service(a.serviceId()), opening(a.slotId())) : List.of());
     }
-    Offer contactWaitingList(Session actor, String action, String entryId, String slotId) {
+    WaitingListContact contactWaitingList(Session actor, String action, String entryId, String slotId) {
         staff(actor);
         Db.Row round = row("Cancellation round", """
                 SELECT cancelledAppointmentID, closed FROM WaitingListRounds WHERE slotID = ? ORDER BY roundID DESC LIMIT 1
@@ -417,20 +419,20 @@ final class AppointmentBook {
             throw error("slotUnavailable", "The released slot was booked and this offer round ended");
         MedicalService service = service(find(roundId).serviceId());
         Opening o = opening(slotId);
-        WaitEntry entry = entry(entryId);
+        WaitingListEntry entry = entry(entryId);
         List<Db.Row> existing = db.rows("SELECT * FROM WaitingListContacts WHERE cancelledAppointmentID = ? AND entryID = ?",
                 roundId, entryId);
         switch (action) {
             case "OFFER" -> {
                 allocate(o, service, null, null);
-                List<WaitEntry> uncontacted = candidates(service, o).stream().filter(w -> db.rows("""
+                List<WaitingListEntry> uncontacted = candidates(service, o).stream().filter(w -> db.rows("""
                         SELECT 1 FROM WaitingListContacts WHERE cancelledAppointmentID = ? AND entryID = ?
                         """, roundId, w.id()).isEmpty()).toList();
                 if (uncontacted.isEmpty() || uncontacted.stream().noneMatch(w -> w.id().equals(entryId)
                         && w.priorityRank() == uncontacted.get(0).priorityRank()))
                     throw error("invalidState", "Select a highest-priority eligible uncontacted entry");
                 db.exec("INSERT INTO WaitingListContacts VALUES(?,?,'offered')", roundId, entryId);
-                return new Offer(entryId, slotId, entry.patientId(), "offered", null);
+                return new WaitingListContact(entryId, slotId, entry.patientId(), "offered", null);
             }
             case "DECLINE", "ACCEPT" -> {
                 if (existing.isEmpty() || !"offered".equals(existing.get(0).text("outcome")) || !active(entry))
@@ -440,7 +442,7 @@ final class AppointmentBook {
                         offerReferral(entry, service, o), entryId) : null;
                 String outcome = accept ? "accepted" : "declined";
                 db.exec("UPDATE WaitingListContacts SET outcome = ? WHERE cancelledAppointmentID = ? AND entryID = ?", outcome, roundId, entryId);
-                return new Offer(entryId, slotId, entry.patientId(), outcome, a);
+                return new WaitingListContact(entryId, slotId, entry.patientId(), outcome, a);
             }
             default -> throw error("invalidInput", "Expected OFFER, DECLINE, or ACCEPT");
         }

@@ -23,9 +23,9 @@ public final class Domain {
     /** Caller-supplied identity for the demo; not proof of authentication. */
     public record Session(String actorId, Role role) {}
 
-    public record Schedule(String professionalId, LocalDate from, LocalDate to,
+    public record Schedule(String professionalId, LocalDate effectiveFrom, LocalDate effectiveTo,
                            Recurrence recurrence, Set<DayOfWeek> weekdays, Integer dayOfMonth,
-                           LocalTime start, LocalTime end, int slotMinutes) {
+                           LocalTime startTime, LocalTime endTime, int slotMinutes) {
         public Schedule {
             weekdays = weekdays == null ? Set.of() : Set.copyOf(weekdays);
         }
@@ -34,7 +34,7 @@ public final class Domain {
     public record Appointment(String id, String patientId, String serviceId, String professionalId,
                               String location, String slotId, LocalDateTime dateTime, LocalDateTime endTime,
                               AppointmentStatus status, String requestedBy, RequestChannel channel, String referralId,
-                              LocalDateTime arrivalTime, String arrivalRegisteredBy) {}
+                              LocalDateTime arrivalTime, String arrivalRegisteredBy, String notes) {}
 
     public enum ReferralType { SPECIALTY, PROFESSIONAL }
     public record ImportResult(int professionalsCreated, int slotsCreated) {}

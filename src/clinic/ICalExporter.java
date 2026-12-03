@@ -1,5 +1,6 @@
 package clinic;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.file.Path;
@@ -15,7 +16,11 @@ final class ICalExporter implements ICalGateway {
 
     @Override
     public void writeCalendar(List<ICalEventData> events, Instant stamp, Path destination) throws IOException {
-        ExportFile.replace(destination, output -> {
+        ExportFile.replace(destination, new CalendarContent(events, stamp));
+    }
+
+    record CalendarContent(List<ICalEventData> events, Instant stamp) implements ExportFile.Content {
+        @Override public void write(BufferedWriter output) throws IOException {
             line(output, "BEGIN:VCALENDAR");
             line(output, "VERSION:2.0");
             line(output, "PRODID:-//Clinic Appointment Tracking//Calendar Export//EN");
@@ -29,7 +34,7 @@ final class ICalExporter implements ICalGateway {
                 line(output, "END:VEVENT");
             }
             line(output, "END:VCALENDAR");
-        });
+        }
     }
 
     private static String text(String value) {
