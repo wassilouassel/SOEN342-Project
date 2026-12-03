@@ -66,7 +66,12 @@ final class SchedulingMenu {
 
     private static void cancelled(ConsoleUI ui, AppointmentBook.Cancellation result) {
         ui.patient(result.patientId());
-        ui.println(result);
+        ui.println("appointmentId=" + result.appointmentId() + ", status=" + result.status());
+        if (result.releasedSlotId() != null) {
+            ui.println("Released slot ID: " + result.releasedSlotId());
+            ui.println("Eligible entries (highest priority first):");
+            ui.printList(result.eligibleEntries());
+        }
     }
 
     private static RequestChannel channel(ConsoleUI ui) throws IOException {

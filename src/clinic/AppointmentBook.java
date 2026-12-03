@@ -25,7 +25,8 @@ final class AppointmentBook {
     record Resource(String id, String type, String name, String status, String roleType) {}
     record WaitEntry(String id, String patientId, String serviceId, String professionalId, String specialtyId,
                      LocalDate from, LocalDate to, String referralId, int priorityRank, String status) {}
-    record Cancellation(String appointmentId, String patientId, AppointmentStatus status, List<WaitEntry> eligibleEntries) {}
+    record Cancellation(String appointmentId, String patientId, AppointmentStatus status,
+                        String releasedSlotId, List<WaitEntry> eligibleEntries) {}
     record Offer(String entryId, String slotId, String patientId, String outcome, Appointment appointment) {}
     private record Opening(AvailabilitySlot slot, String specialtyId, String status) {}
     private record Allocation(Opening opening, LocalDateTime end, List<String> resources) {}
@@ -404,7 +405,7 @@ final class AppointmentBook {
         releaseSlot(a.slotId());
         db.exec("INSERT INTO WaitingListRounds(cancelledAppointmentID,slotID) VALUES(?,?)", a.id(), a.slotId());
         return new Cancellation(a.id(), a.patientId(), AppointmentStatus.CANCELLED,
-                staff ? candidates(service(a.serviceId()), opening(a.slotId())) : List.of());
+                staff ? a.slotId() : null, staff ? candidates(service(a.serviceId()), opening(a.slotId())) : List.of());
     }
     Offer contactWaitingList(Session actor, String action, String entryId, String slotId) {
         staff(actor);
