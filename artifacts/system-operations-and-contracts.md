@@ -1,133 +1,751 @@
-# Appointment Tracking System — system operations and contracts
+# Appointment Tracking System: system operations and operation contracts
 
-This is the black-box operation inventory for the [fully dressed use cases](fully-dressed-use-cases.md). It consolidates the baseline contracts, Iteration 2 amendments, [seven SSDs](../README.md#system-sequence-diagrams), and relevant [Iteration 3 OCL constraints](models/constraints.ocl). Contracts specify intended domain effects, not Java method signatures. The last column maps each operation to the runnable CLI. `?` marks an optional argument. The baseline IDs are retained so prior references still resolve; O08 is retired in Iteration 3.
+The system operations are the system events of the system sequence diagrams, one diagram per use case in the [fully dressed use cases](fully-dressed-use-cases.md). Each system operation has one contract. The contracts refer to the concepts, attributes and associations of the [domain model](models/domain-model.png).
 
-## 1. Operation inventory
+## System operations
 
-An SSD number means the actor invokes the operation in that SSD. Internal checks (including validating a referral, validating a schedule, and allocating resources), system replies, and a phone offer outside the software are **not** additional system operations.
+- searchPatient(firstName, lastName, dateOfBirth, phone, healthInsuranceNumber)
+- searchAvailability(serviceId, professionalId, specialtyName, fromDate, toDate)
+- requestAppointment(patientId, serviceId, slotId, channel, referralId, entryId)
+- searchAppointment(patientId, date)
+- registerArrival(appointmentId)
+- viewClinicalRecord(patientId)
+- recordConsultation(appointmentId, observations, diagnoses, treatmentRecommendations, followUpRequirements, additionalNotes)
+- requestFollowUp(consultationId, serviceId, slotId, referralId)
+- joinWaitingList(patientId, serviceId, professionalId, specialtyName, fromDate, toDate, referralId)
+- changeWaitingListPriority(entryId, priorityRank)
+- removeWaitingListEntry(entryId)
+- cancelAppointment(appointmentId)
+- contactWaitingList(action, entryId, slotId)
+- makeAvailability(professionalId, fromDate, toDate, recurrence, weekdays, dayOfMonth, startTime, endTime, slotMinutes)
+- importAvailability(sourcePath)
+- exportAvailability(destinationPath)
+- confirmAppointment(appointmentId)
+- rescheduleAppointment(appointmentId, slotId)
+- registerPatient(firstName, lastName, dateOfBirth, phone, healthInsuranceNumber, coverageType)
+- updatePatient(patientId, firstName, lastName, dateOfBirth, phone, healthInsuranceNumber, coverageType)
+- registerProfessional(firstName, lastName, title, specialtyName, licenseNumber, professionalType)
+- registerExternalProfessional(firstName, lastName, licenseNumber, professionalType)
+- updateProfessional(professionalId, firstName, lastName, title, specialtyName, licenseNumber, professionalType)
+- viewOfferings(professionalId, fromDate, toDate)
+- manageResource(resourceId, type, name, status, roleType)
+- requireResource(serviceId, resourceId, quantity)
+- issueReferral(patientId, targetKind, target, clinicalReason, priority)
+- updateReferralStatus(referralId, active)
+- exportAppointmentsToICal(selector, fromDate, destinationPath)
+- registerService(name, durationMinutes, requiresReferral)
 
-| ID | System operation | SSD / use case | CLI coverage |
-|---|---|---|---|
-| O01 | `searchPatient(criteria)` | 1, 2; Search Patient | 7 · Simulated staff ID, then combined patient criteria; scheduling-safe projection |
-| O02 | `searchAvailability(serviceID, professionalID?, locationID?, dateRange, specialtyID?)` | 1, 3, 4 | 8 · Filter by professional/specialty; checks required resources |
-| O03 | `requestAppointment(patientID, serviceID, professionalID, locationID, dateTime, channel, referralID?, waitingListEntryID?)` | 1; O28 uses its booking rules | 9 / 32 · Booking by slot ID with required channel (`CLINIC` or `PHONE`); 9 prompts for simulated staff ID and optionally an exact waiting-list entry; 32 uses the patient's own ID |
-| O04 | `searchAppointment(patientID, date)` | 2 | 13 · Staff search by patient and date |
-| O05 | `registerArrival(appointmentID)` | 2 | 14 · Staff check-in; persists clinic-local timestamp and actor |
-| O06 | `viewClinicalRecord(patientID)` | UC09; baseline contract, no SSD | 16 · Scoped professional record view |
-| O07 | `recordConsultation(appointmentID, observations, diagnoses, treatmentRecommendations, followUpRequirements, additionalNotes?)` | 3 | 15 · Complete consultation and optional additional notes atomically |
-| O08 | Retired: structured prescription tracking | Out of scope in Iteration 3 | — |
-| O09 | `requestFollowUp(consultationID, serviceID, professionalID, locationID, dateTime, referralID?)` | 3, UC11 | 17 · Separate booking linked to the completed consultation |
-| O10 | `joinWaitingList(patientID, serviceID, locationID, professionalID?, specialtyID?, dateRange?, referralID?)` | 1, 4; Add Patient to Waiting List. SSD 1 supplies `dateRange`; SSD 4 allows omission. | 26 / 34 · Staff or patient joins when no matching opening exists |
-| O11 | `changeWaitingListPriority(entryID, priorityRank)` | 4 | 27 · Update the specified entry’s rank |
-| O12 | `removeWaitingListEntry(entryID)` | 4, 5 | 28 · Explicit removal only |
-| O13 | `cancelAppointment(appointmentID)` | 5 | 29 / 33 · Staff or owning patient cancels; only staff receives the released slot ID and candidates |
-| O14 | `makeAvailability(professionalID, locationID, dateRange, recurrence, startTime, endTime, slotMinutes)` | 6; part of Manage Professional Availability | 4 · Weekly/monthly schedule with materialized slots |
-| O15 | `importAvailability(sourcePath)` | 7 | 5 · Atomic availability CSV import |
-| O16 | `exportAvailability(destinationPath)` | 7 | 6 · Export every slot definition to CSV |
-| O28 | `contactWaitingList(action, entryID, releasedSlotID)` | 5; record `OFFER`, `DECLINE`, or `ACCEPT` for a specific cancellation round | 30 · Staff records offer and outcome; acceptance uses the same booking rules as O03 |
+## Operation contracts
 
-Other operations support actor goals in the [Iteration 3 use-case diagram](use-cases/use-case-diagram.png) or administrative setup. CLI numbers refer to the local, single-clinic implementation.
+### Contract CO1: searchPatient
 
-| ID | Operation / proposed interface | Use case and boundary | CLI coverage |
-|---|---|---|---|
-| O17 | `confirmAppointment(appointmentID)` | Confirm Appointment; separate from booking and check-in | 12 · Staff confirms requested or rescheduled booking |
-| O18 | `rescheduleAppointment(appointmentID, professionalID, locationID, dateTime)` | Reschedule Appointment; revalidate replacement interval and resources | 31 · Reserve replacement slot and release old commitments together |
-| O19 | `registerPatient(patientDetails)` | Manage Patient Registration; create a patient record | 1 · Register patient |
-| O20 | `updatePatientRegistration(patientID, changes)` | Manage Patient Registration; update existing registration | 20 · Replace patient details, retain ID |
-| O21 | `registerProfessional(profile)` | Manage Healthcare Professional Profile; add a professional | 3 / 35 · Register clinic professional or external referral issuer |
-| O22 | `updateProfessionalProfile(professionalID, changes)` | Manage Healthcare Professional Profile; update an existing profile | 21 · Update profile, retain ID |
-| O23 | `viewProfessionalAvailability(professionalID, dateRange)` | Manage Professional Availability; review offerings (booked/blocked as well as available), distinct from O02; creation uses O14 | 22 · Review offerings by professional and date at the fixed clinic |
-| O24 | `manageResource(resourceID?, details)` | Manage Resources; maintain predefined rooms, equipment and assisting roles | 24 · Maintain a concrete resource |
-| O25 | `issueReferral(patientID, requestedSpecialty?, requestedProfessionalID?, clinicalReason, priority?)` | Issue Referral; actor's referring identity is implicit in the session | 11 · Issuer, clinical reason and one target |
-| O26 | `updateReferralStatus(referralID, status)` | Update Referral Status | 23 · Original issuer updates active status |
-| O27 | `exportAppointmentsToICal(selector, startDate?, destinationPath)` | Export matching appointments to iCalendar (`.ics`); selection is exactly one professional, patient, or referral type | 18 · Staff export via iCalendar gateway |
-| O29 | `registerService(name, durationMinutes, requiresReferral)` | Administrative setup for appointment services | 2 · Register a service |
-| O30 | `setResourceRequirement(serviceID, resourceID, quantity)` | Manage Resources; maintain one requirement for an existing service and concrete resource | 25 · Set or remove the service requirement |
+**Operation:** searchPatient (firstName: String, lastName: String, dateOfBirth: Date, phone: String, healthInsuranceNumber: String)
 
-Checking referral, schedule and capacity are internal steps, not separate operations. Recording a phone offer does not place a hold or send a notification. Authorities for broader editing of professional availability are not specified; no edit/delete/block API is asserted. Menu `10` is a demonstration summary of table counts, not a scheduling operation.
+**Cross References:** Use Cases: UC1 Request Appointment, UC11 Search Patient.
 
-## 2. Rules shared by the contracts
+**Preconditions:**
 
-- **Authorization and data scope.** The operation's session supplies the acting identity where applicable. Check role and scope on each call. Patients act only on their own records. Administrative staff do not receive clinical content. Professionals may access clinical information only within their care scope. Session-based checks in the CLI are simulations, not production authentication. Menus `1–6`, `20`, `21`, and `35` run as an implicit simulated staff operator; they do not prompt for or validate a separate staff session, and their audit actor is `staff`.
-- **Audit and atomicity.** In the analysis model, retain an `AuditRecord` for each state-changing operation, patient-linked read (e.g., O01, O04, O06), and denied attempt. It links to the acting `SystemUser` when identified and, if identified, the `Patient`. It contains action/outcome metadata only, not search criteria, consultation notes, or medication details. If required audit cannot be retained, return `auditUnavailable` without making the business change or disclosing the result. A rejection leaves business objects unchanged; required denial audit is the exception. An authorized O02 read is not audited. The local CLI uses simulated sessions and a persistent metadata-only audit. For exports, it commits the preparation audit before touching the destination and separately records a delivery rejection if writing fails.
-- **Time, conflicts, and availability.** Use clinic-local time. For a service of positive `durationMinutes`, let `endTime = dateTime + durationMinutes`. Use the half-open interval `[dateTime, endTime)`; touching endpoints do not overlap. A new request starts strictly in the future and fits entirely in one non-blocked `AvailabilitySlot` for the selected professional and location. Recurring schedules materialize slots; imported one-off slots have no originating schedule. A successful appointment links to that slot. A professional cannot have overlapping non-cancelled appointments, even at different locations. Keep the baseline patient conflict check; non-cancelled appointments also occupy patient time in the CLI. Searches are advisory; booking validates and reserves in one atomic operation, so conflicting simultaneous requests cannot both succeed.
-- **Referrals.** A referral has a referring professional and exactly one target: a requested specialty or professional, never both. When `requiresReferral` is true, booking requires one. Any supplied referral must exist, be active, belong to the booked patient, and match its sole target: the selected professional or one of that professional's specialties. Linking a referral to an appointment does not consume it. A missing required referral gives `referralRequired`; an unusable supplied one gives `referralInvalid`.
-- **Resources.** Validate required predefined resources at the appointment location over the full service interval. Maintenance resources cannot be assigned to new bookings. Iteration 3 OCL forbids a resource from being assigned to two overlapping non-cancelled appointments; touching endpoints are allowed. The ERD stores `quantityRequired` on `ServiceResourceRequirements` and one association per appointment–resource pair in `AppointmentResources`. It does not define pooled capacity or an allocated quantity on that link.
-- **Waiting-list eligibility.** Match service, clinic, all supplied professional/specialty/date preferences, and applicable booking/referral checks. An accepted or removed entry is not eligible; a decline alone neither removes the entry nor excludes it from a later round. A phone offer does not reserve capacity. The application records which entries were offered, accepted, or declined in each cancellation round.
+- The actor is an AdministrativeStaff member.
+- At least one of firstName, lastName, dateOfBirth, phone and healthInsuranceNumber is given.
 
-In the contracts below, **Requires** lists the conditions checked for success; **Ensures** states the effects of success. Empty search results are normal successes. For any rejected call the shared atomicity and disclosure rules apply. Failure codes shown on SSDs are retained; common authorization, audit, or commit errors can also apply even where the diagram omits them.
+**Postconditions:**
 
-## 3. Contracts
+- An AuditRecord instance was created for each Patient that matched the search, or a single AuditRecord instance where no Patient matched (instance creation).
+- Each new AuditRecord was associated with the acting Person (association formed).
+- Each new AuditRecord created for a matching Patient was associated with that Patient (association formed).
+- No other instance was created or deleted, no other association was formed or broken, and no attribute was modified.
 
-### Patient and availability searches
+### Contract CO2: searchAvailability
 
-| Operation | Requires | Ensures / returns | Operation-specific failures |
-|---|---|---|---|
-| **O01** Search Patient | Administrative staff only; in the CLI require a nonblank staff actor ID before querying; audit under the entered ID; at least one of `insuranceNumber`, `dateOfBirth`, `phoneNumber`, `firstName`, `lastName` | Returns `patientID`, name and birth date for every authorized match of all supplied criteria (partial first/last name allowed), or `[]`. No patient or clinical state changes. The actor, not the system, selects among matches. | `invalidInput`, `accessDenied`, `auditUnavailable` |
-| **O02** Search Availability | Known service and known supplied professional/location/specialty; valid date range; if professional and location are supplied, professional practises there | Returns candidate `professionalID`, `dateTime`, `locationID` satisfying all supplied filters and full-duration slot, future start, professional and resource checks; omission widens the corresponding professional/location/specialty filter. Returns `[]` when none. No patient conflict or referral check; creates no reservation or business change. | `invalidInput`, `notFound`, `accessDenied` |
-| **O04** Search Appointment | Authorized scheduling-information access; existing patient and valid date. Staff selects the patient through O01 in SSD 2. | Returns appointments for the selected patient on that date at each appointment's clinic, with `appointmentID`, service, professional, location, `dateTime`, status and `arrivalTime`; includes every status or returns `[]`. No clinical data or appointment change; the actor selects one. | `invalidInput`, `notFound`, `accessDenied`, `auditUnavailable` |
+**Operation:** searchAvailability (serviceId: String, professionalId: String, specialtyName: String, fromDate: Date, toDate: Date)
 
-### Appointment booking and arrival
+**Cross References:** Use Cases: UC1 Request Appointment, UC15 Search Availability.
 
-**O03 — Request Appointment**
+**Preconditions:**
 
-- **Requires:** Actor is staff booking for a registered patient or a patient booking for themselves. The staff CLI path requires a nonblank administrative-staff identity before lookup. `channel` is required and must be `CLINIC` or `PHONE`. Patient, service, professional and clinic exist; the professional practises there. The selected full interval satisfies the time, conflict, referral and resource rules. If `waitingListEntryID` is supplied, the actor must be staff and the entry must exist, remain eligible, belong to the patient and match the service, clinic and professional/specialty/date preferences. If that entry already has a referral, omitting `referralID` uses the entry's referral; a supplied ID must match it. The referral used must still pass the booking checks. The authorized O09 follow-up path applies the same booking rules with `CLINIC` and does not require a separate staff session; O28 acceptance uses `PHONE`.
-- **Ensures:** Creates one `Appointment` with a unique ID, selected `dateTime` and resulting `endTime`, `status = requested`, `requestedBy = staff` or `patient` as appropriate, the supplied `channel`, and no `arrivalTime`. Links it to the patient, professional, clinic, service, selected `AvailabilitySlot` and the validated referral, if any. Associates the required resources with the appointment and reserves them atomically. With `waitingListEntryID`, links that exact entry via *Fills-from* and marks it `accepted` in the same commit. Returns `appointmentID` and `status = requested`, plus `entryID` and `entryStatus = accepted` only when the exact entry was filled. Without an entry ID, it does not infer or change any entry. It does not auto-confirm the appointment.
-- **Rejects if:** `notFound` (including an unknown entry), `invalidInput` (including an invalid channel or an ineligible/mismatched entry), `slotUnavailable`, `resourceUnavailable`, `referralRequired`, `referralInvalid`, `accessDenied`, `auditUnavailable`, or `systemError`.
+- A MedicalService with serviceId exists.
+- A given professionalId identifies a ClinicProfessional.
+- A given specialtyName names a Specialty.
+- fromDate is not after toDate.
 
-**O05 — Register Arrival**
+**Postconditions:**
 
-- **Requires / failure order:** Appointment exists (`notFound`); actor is authorized administrative staff (`accessDenied`); status is `confirmed` (`invalidState`); appointment's clinic-local date is today (`wrongDate`); no arrival was recorded (`alreadyArrived`, with original timestamp); required audit and commit succeed (`auditUnavailable` / `systemError`).
-- **Ensures:** Sets `arrivalTime` to the current clinic-local timestamp and associates the appointment with the registering staff member. Returns `appointmentID`, `arrivalTime`, `status = confirmed`. Does not change status, create a consultation, or alter other appointment links.
+- No instance was created or deleted, no association was formed or broken, and no attribute was modified.
 
-### Clinical record, consultation and optional outcomes
+### Contract CO3: requestAppointment
 
-| Operation | Requires | Ensures / returns | Operation-specific failures |
-|---|---|---|---|
-| **O06** View Clinical Record | Authorized Healthcare Professional with care scope for an existing patient and clinical record | Returns the record with its consultations and the patient's related referrals only after required audit succeeds. No clinical object changes. | `notFound`, `accessDenied`, `auditUnavailable` |
-| **O07** Record Consultation | Authorized assigned professional; confirmed appointment has `arrivalTime` and no previous consultation; patient's `ClinicalRecord` exists; at least one clinical field is nonblank and supplied content is valid | Creates one `Consultation` linked to the appointment and clinical record. Sets the appointment to `completed` and saves any optional `additionalNotes` in `Appointment.notes` together. Returns `consultationID` and `appointmentStatus = completed`. Does not create a separate follow-up. | `accessDenied`, `notFound`, `invalidState`, `invalidInput`, `auditUnavailable`, `systemError` |
-| **O09** Request Follow-up | Existing consultation accessible to the acting clinic professional. Derive the patient from the consultation's clinical record; apply O03 booking rules to that patient; no waiting-list entry argument. | Creates a separate appointment and associations as in O03, links it to the originating consultation and sets `requestedBy = staff`. Returns `appointmentID`, `status = requested`. Failure does not undo the consultation or completed appointment. | Same booking failures as O03 apart from waiting-list-entry validation |
+**Operation:** requestAppointment (patientId: String, serviceId: String, slotId: String, channel: RequestChannel, referralId: String, entryId: String)
 
-### Waiting list and cancellation
+**Cross References:** Use Cases: UC1 Request Appointment.
 
-| Operation | Requires | Ensures / returns | Operation-specific failures |
-|---|---|---|---|
-| **O10** Join Waiting List | Registered patient or authorized staff acting for them; existing service/location; at least one valid professional, specialty or date preference; supplied references valid, including an active referral for this patient consistent with stated preferences if one is supplied. At the time of the call no matching opening exists under the service/location/preference filters; an earlier empty search is not conclusive. A referral need not be provided until booking. | Creates one `WaitingListEntry` with a unique ID, request date, supplied criteria, `status = waiting` and initial `priorityRank`. Links it to the appropriate waiting list, patient, service, clinic, and any supplied professional/specialty/referral. Returns entry ID, status and priority. No appointment, hold or allocation is created. | `invalidInput`, `notFound`, `referralInvalid`, `availabilityExists`, `accessDenied` |
-| **O11** Change Waiting-list Priority | Authorized staff; existing eligible entry; valid new rank | Sets the specified entry's `priorityRank`, returning its ID and rank. No other entry, booking or allocation changes; no tie-breaking rule is implied. | `notFound`, `invalidInput`, `invalidState`, `accessDenied` |
-| **O12** Remove Waiting-list Entry | Authorized staff and existing entry eligible for removal | Sets only that entry's status to `removed`; returns `entryID`, `status = removed`. No deletion or change to other entries; no booking or resource change. | `notFound`, `invalidState`, `accessDenied` |
-| **O13** Cancel Appointment | Existing appointment, authorized staff or the owning patient, lifecycle permits cancellation (not already cancelled or completed) | Atomically sets `status = cancelled`, releases the reservations, and opens a cancellation round. Returns ID/status; only staff receives the released slot ID and eligible entries in highest-priority-first order. Does not change waiting-list entry status or place a hold. | `notFound`, `accessDenied`, `invalidState` |
-| **O28** Record Slot Offer or Outcome | Authorized staff; open cancellation round for the released slot; to offer, choose a highest-priority eligible uncontacted entry with the slot still available; to decline or accept, the selected active entry has an outstanding offer in that round | `OFFER` checks slot and resource capacity, applicable referral rules, and entry eligibility/priority, then records the offer without a hold or allocation. `DECLINE` records the round outcome without revalidating booking capacity, booking, allocating resources, or removing the entry. `ACCEPT` resolves the referral, revalidates booking, creates the appointment with its required allocations under O03, and records acceptance and closure of the round together. A rejected action does not undo the cancellation. | `notFound`, `accessDenied`, `invalidState`, `invalidInput`, `slotUnavailable` (including a closed round), or other applicable O03 booking failures |
+**Preconditions:**
 
-### Availability creation and CSV interchange
+- The actor is an AdministrativeStaff member.
+- A Patient with patientId exists.
+- A MedicalService with serviceId exists.
+- An AvailabilitySlot with slotId exists, its status is available and it starts in the future.
+- The durationMinutes of the MedicalService fits within the AvailabilitySlot.
+- Neither the Patient nor the ClinicProfessional offering the AvailabilitySlot has another Appointment that is not cancelled and overlaps the requested time.
+- Every Resource required by the MedicalService has status available and is not allocated to another Appointment that is not cancelled and overlaps the requested time.
+- A Referral is given when the requiresReferral of the MedicalService is true.
+- A given Referral is active, its Patient is the Patient, and its requestedProfessional is the ClinicProfessional offering the AvailabilitySlot or its requestedSpecialty is that professional's Specialty.
+- A given WaitingListEntry has status waiting, belongs to the Patient, and its MedicalService and preferences match the AvailabilitySlot.
 
-| Operation | Requires | Ensures / returns | Operation-specific failures |
-|---|---|---|---|
-| **O14** Make Availability | Authorized staff; known professional practising at the known clinic; valid inclusive dates, nonempty weekly weekdays or monthly day 1–31, same-day start before end, positive `slotMinutes` dividing the interval exactly; no generated slot overlaps availability for that professional | Records one `Schedule` with the supplied pattern, bounds, daily times and professional/location links. Creates its generated `AvailabilitySlot`s with IDs, clinic, professional, dates/times and initial status `available` in the same commit. Skips absent monthly days; a valid schedule can generate zero slots. Returns `scheduleID` and slot IDs. No booking or resource reservation. | `notFound`, `invalidInput`, `duplicateAvailability` |
-| **O15** Import Availability | Authorized staff; readable UTF-8 CSV with exact ordered header `First Name,Last Name,Title,Specialty,Date,Start,End`. Validate all rows, required fields and dates/times (same-day start before end), plus duplicate/overlap checks against existing slots and other rows. | Reuses matching professional identities and commits any new professionals, new `available` one-off slots and required success audit together. Each slot links to its professional and clinic. Returns counts of new slots and professional identities. No appointments, patients, resources, schedules or waiting-list entries are added; existing bookings are not reset. | `importRejected` for CSV read or validation failures, with row/error details where applicable (including `duplicateAvailability` for overlapping slots); `auditUnavailable` for required audit failure; `systemError` for commit failure. |
-| **O16** Export Availability | Authorized staff and writable destination | Writes all slot definitions, including past/booked ones, in the O15 format and conceptually returns exported slot count. Does not alter availability or other business state. File does not represent bookings, patient details, resource allocation, or booking state; it is not a backup. | SSD: `exportFailed` on write failure |
+**Postconditions:**
 
-### Operations without SSDs
+- An Appointment instance a was created (instance creation).
+- a.date, a.startTime and a.endTime were set from the date and startTime of the AvailabilitySlot and the durationMinutes of the MedicalService (attribute modification).
+- a.status was set to requested (attribute modification).
+- a.channel was set to channel (attribute modification).
+- a.requestedBy was set to staff (attribute modification).
+- a was associated with the Patient, based on patientId match (association formed).
+- a was associated with the MedicalService, based on serviceId match (association formed).
+- a was associated with the AvailabilitySlot, based on slotId match, and with the ClinicProfessional and ClinicLocation of that slot (association formed).
+- a was associated with the given Referral, based on referralId match (association formed).
+- a was associated with every Resource required by the MedicalService (association formed).
+- The status of the AvailabilitySlot was set to booked (attribute modification).
+- The closed attribute of a WaitingListRound of the AvailabilitySlot that was not closed became true (attribute modification).
+- a was associated with the given WaitingListEntry w, based on entryId match (association formed).
+- w.status was set to accepted (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
 
-These are compact contracts for the additional inventory entries, not promises of complete design or implementation.
+### Contract CO4: searchAppointment
 
-| Operation | Requires | Ensures / returns |
-|---|---|---|
-| **O17** Confirm Appointment | Authorized staff; known appointment in `requested` or `rescheduled` state with a valid reservation | Changes only its status to `confirmed`; returns appointment ID/status. Existing time and allocations remain committed; no arrival or consultation is created. Wrong state gives `invalidState`. |
-| **O18** Reschedule Appointment | Actor has rescheduling authority; appointment is eligible for rescheduling; replacement professional/location/time passes applicable booking checks for the existing patient/service/referral, excluding the interval being replaced from self-conflict checks | Replaces the booking interval and slot/resource commitments atomically and records the `rescheduled` status. Returns appointment ID and new scheduling details. Failure leaves the old booking and capacity unchanged; In the CLI, a moved booking can be confirmed again. A checked-in appointment cannot be moved. |
-| **O19** Register Patient | Authorized staff; valid, non-duplicate identifying details | Creates a new patient identity and returns its ID. Registration is not booking. The demo accepts name, date of birth, phone, and optional insurance number; this is not a complete registration policy. |
-| **O20** Update Patient Registration | Authorized staff; existing patient; valid permitted registration changes | Applies only the permitted registration changes, retaining patient identity and existing appointment/clinical links. |
-| **O21** Register Professional / **O22** Update Professional Profile | Authorized staff; valid profile; existing professional for update | Creates the new professional identity or updates the selected profile without invalidating existing links. No availability is created implicitly. |
-| **O23** View Professional Availability | Valid inclusive date range and an existing clinic professional as the target. In the simulated CLI, staff with a nonblank actor ID may view any known clinic professional's offerings; an identified existing clinic professional may view only their own (the actor and target IDs must match). | Returns the target professional's availability definitions at the fixed clinic, including available, booked and blocked slots, or `[]` if none match. No patient or clinical data is returned. Viewing does not change or reserve availability. An unauthorized viewer receives `accessDenied`; an authorized staff viewer selecting an unknown or non-clinic professional receives `notFound`. |
-| **O24** Manage Resource | Authorized staff; valid resource details for a predefined room, equipment item or assisting role | Records or updates the resource without invalidating existing commitments or permitting double booking. |
-| **O25** Issue Referral | Authorized healthcare professional (clinic or external issuer) with an identified session and existing patient; exactly one valid specialty or clinic professional target; nonblank clinical reason; optional priority is a positive integer | Creates an active `Referral` with unique ID and issue date, links the patient, issuer and sole target, records any clinical priority, and derives `referralType` as `SPECIALTY` or `PROFESSIONAL`. Returns the referral ID; no appointment is created and waiting-list rank is unchanged. |
-| **O26** Update Referral Status | Identified, registered healthcare professional and known referral; the actor must be the original issuer (`referringProfessionalID`) | Sets the referral active or inactive and returns ID/status. A different professional receives `accessDenied`. Does not retroactively change appointments linked to the referral; future booking checks the current status. |
-| **O27** Export Appointments to iCalendar | Authorized administrative staff; exactly one valid selector (professional, patient, or referral type `SPECIALTY`/`PROFESSIONAL`); valid optional start date and writable destination | Uses the supplied clinic-local start date inclusively, defaulting to today. Exports matching `requested`, `confirmed`, and `rescheduled` bookings, excluding cancelled appointments and completed history. Emits only allowed scheduling fields; RAMQ numbers, insurance, diagnoses and confidential medical information are excluded from every file. Professional and referral-type exports also omit patient names. Writes an `.ics` file through the calendar gateway without modifying bookings; a valid search with no matches produces an empty calendar. |
-| **O29** Register Service | Authorized staff; nonblank unique service name, positive duration, and a referral requirement flag | Saves the service and returns its ID and details. No availability or booking is created. |
-| **O30** Set Resource Requirement | Authorized staff; existing service and concrete resource; quantity `0` or `1` | Removes the requirement for `0`; otherwise sets the service to require that resource for new bookings. No existing booking is reallocated. |
+**Operation:** searchAppointment (patientId: String, date: Date)
 
-## 4. Open decisions and representation differences
+**Cross References:** Use Cases: UC2 Register Patient Arrival.
 
-- **Waiting-list and lifecycle policies:** The CLI starts entries at rank 100 (1 is highest). If dates are omitted, it checks all matching future offerings. It also checks patient conflicts and any supplied referral when deciding whether there is an opening for the entry. Staff contact history tracks the current cancellation round, not holds or automatic removal. Cancellation is allowed after check-in but not after completion or previous cancellation. The original issuer may deactivate or reactivate a referral.
-- **CSV clinic and identity:** CSV has no clinic, IDs, or reservation state. The CLI uses one configured clinic and matches professionals by trimmed, case-insensitive first name, last name, title and specialty. Ambiguous identities are rejected; new profiles receive synthetic `CSV-IMPORT:` identifiers rather than verified licenses. A multi-clinic matching/import policy is not specified by the SSD.
-- **Availability vs. booking interval:** The CLI only offers a selected slot's start and reserves the whole slot even when the service is shorter. It still stores the actual end and checks full containment. The SSD uses professional/location/start rather than a slot-ID input and does not specify reuse of unused slot minutes or status rules for a partially occupied slot. Whether `endTime` is derived or stored, it must equal the end of the booked service interval.
-- **Model coverage:** The original 12 base tables remain authoritative. Additive tables persist facts needed by clinical, audit, waiting-list, referral-priority and calendar workflows. The referral issuer and exclusive target are enforced in SQLite. Calendar selection uses the derived `Referrals.referralType`; completed history is excluded even for an explicit past start date.
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- A Patient with patientId exists.
+
+**Postconditions:**
+
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+- ar was associated with the Patient with patientId (association formed).
+- No other instance was created or deleted, no other association was formed or broken, and no attribute was modified.
+
+### Contract CO5: registerArrival
+
+**Operation:** registerArrival (appointmentId: String)
+
+**Cross References:** Use Cases: UC2 Register Patient Arrival.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- An Appointment with appointmentId exists.
+- The status of the Appointment is confirmed.
+- The Appointment is scheduled for today.
+- The Appointment has no arrivalTime.
+
+**Postconditions:**
+
+- a.arrivalTime was set to the current time, where a is the Appointment with appointmentId (attribute modification).
+- a was associated with the AdministrativeStaff member who registered the arrival (association formed).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+- ar was associated with the Patient of a (association formed).
+
+### Contract CO6: viewClinicalRecord
+
+**Operation:** viewClinicalRecord (patientId: String)
+
+**Cross References:** Use Cases: UC21 View Patient Clinical Record.
+
+**Preconditions:**
+
+- The actor is a ClinicProfessional.
+- A Patient with patientId exists and has a ClinicalRecord.
+- The ClinicProfessional conducts an Appointment of the Patient that is completed, or confirmed with an arrivalTime.
+
+**Postconditions:**
+
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+- ar was associated with the Patient with patientId (association formed).
+- No other instance was created or deleted, no other association was formed or broken, and no attribute was modified.
+
+### Contract CO7: recordConsultation
+
+**Operation:** recordConsultation (appointmentId: String, observations: String, diagnoses: String, treatmentRecommendations: String, followUpRequirements: String, additionalNotes: String)
+
+**Cross References:** Use Cases: UC3 Record Consultation.
+
+**Preconditions:**
+
+- An Appointment with appointmentId exists.
+- The actor is the ClinicProfessional who conducts the Appointment.
+- The status of the Appointment is confirmed and it has an arrivalTime.
+- The Appointment has no Consultation.
+- The Patient of the Appointment has a ClinicalRecord.
+- At least one of observations, diagnoses, treatmentRecommendations and followUpRequirements is given.
+
+**Postconditions:**
+
+- A Consultation instance c was created (instance creation).
+- c.observations was set to observations (attribute modification).
+- c.diagnoses was set to diagnoses (attribute modification).
+- c.treatmentRecommendations was set to treatmentRecommendations (attribute modification).
+- c.followUpRequirements was set to followUpRequirements (attribute modification).
+- c was associated with the Appointment a, based on appointmentId match (association formed).
+- c was associated with the ClinicalRecord of the Patient of a (association formed).
+- a.status was set to completed (attribute modification).
+- a.notes was set to additionalNotes (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+- ar was associated with the Patient of a (association formed).
+
+### Contract CO8: requestFollowUp
+
+**Operation:** requestFollowUp (consultationId: String, serviceId: String, slotId: String, referralId: String)
+
+**Cross References:** Use Cases: UC24 Request Follow-up Appointment.
+
+**Preconditions:**
+
+- A Consultation with consultationId exists.
+- The actor is the ClinicProfessional who conducts the Appointment of the Consultation.
+- A MedicalService with serviceId exists.
+- An AvailabilitySlot with slotId exists, its status is available and it starts in the future.
+- The durationMinutes of the MedicalService fits within the AvailabilitySlot.
+- Neither the Patient of the Consultation nor the ClinicProfessional offering the AvailabilitySlot has another Appointment that is not cancelled and overlaps the requested time.
+- Every Resource required by the MedicalService has status available and is not allocated to another Appointment that is not cancelled and overlaps the requested time.
+- A Referral is given when the requiresReferral of the MedicalService is true.
+- A given Referral is active, its Patient is the Patient, and its requestedProfessional is the ClinicProfessional offering the AvailabilitySlot or its requestedSpecialty is that professional's Specialty.
+
+**Postconditions:**
+
+- An Appointment instance a was created (instance creation).
+- a.date, a.startTime and a.endTime were set from the date and startTime of the AvailabilitySlot and the durationMinutes of the MedicalService (attribute modification).
+- a.status was set to requested (attribute modification).
+- a.channel was set to CLINIC (attribute modification).
+- a.requestedBy was set to staff (attribute modification).
+- a was associated with the Consultation, based on consultationId match (association formed).
+- a was associated with the Patient of the Consultation (association formed).
+- a was associated with the MedicalService, based on serviceId match (association formed).
+- a was associated with the AvailabilitySlot, based on slotId match, and with the ClinicProfessional and ClinicLocation of that slot (association formed).
+- a was associated with the given Referral, based on referralId match (association formed).
+- a was associated with every Resource required by the MedicalService (association formed).
+- The status of the AvailabilitySlot was set to booked (attribute modification).
+- The closed attribute of a WaitingListRound of the AvailabilitySlot that was not closed became true (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+- ar was associated with the Patient of the Consultation (association formed).
+
+### Contract CO9: joinWaitingList
+
+**Operation:** joinWaitingList (patientId: String, serviceId: String, professionalId: String, specialtyName: String, fromDate: Date, toDate: Date, referralId: String)
+
+**Cross References:** Use Cases: UC4 Add Patient to Waiting List.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- A Patient with patientId exists.
+- A MedicalService with serviceId exists.
+- At least one preference is given: a ClinicProfessional, a Specialty, or a date range.
+- A given date range has both fromDate and toDate, and fromDate is not after toDate.
+- A given ClinicProfessional has the given Specialty.
+- A given Referral is active, its Patient is the Patient, and its requestedProfessional or requestedSpecialty agrees with the given ClinicProfessional and Specialty.
+- No AvailabilitySlot that the Patient could book for the MedicalService matches the given preferences.
+
+**Postconditions:**
+
+- A WaitingListEntry instance w was created (instance creation).
+- w.requestDate was set to the current date (attribute modification).
+- w.preferredStartDate was set to fromDate and w.preferredEndDate was set to toDate (attribute modification).
+- w.status was set to waiting (attribute modification).
+- w.priorityRank was set to the initial rank (attribute modification).
+- w was associated with the WaitingList of the ClinicLocation (association formed).
+- w was associated with the Patient, based on patientId match (association formed).
+- w was associated with the MedicalService, based on serviceId match (association formed).
+- w was associated with the given ClinicProfessional, based on professionalId match (association formed).
+- w was associated with the given Specialty, based on specialtyName match (association formed).
+- w was associated with the given Referral, based on referralId match (association formed).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO10: changeWaitingListPriority
+
+**Operation:** changeWaitingListPriority (entryId: String, priorityRank: Integer)
+
+**Cross References:** Use Cases: UC5 Manage Waiting List.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- A WaitingListEntry with entryId exists and its status is waiting.
+- priorityRank is a positive integer.
+
+**Postconditions:**
+
+- w.priorityRank was set to priorityRank, where w is the WaitingListEntry with entryId (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO11: removeWaitingListEntry
+
+**Operation:** removeWaitingListEntry (entryId: String)
+
+**Cross References:** Use Cases: UC5 Manage Waiting List.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- A WaitingListEntry with entryId exists and its status is waiting.
+
+**Postconditions:**
+
+- w.status was set to removed, where w is the WaitingListEntry with entryId (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO12: cancelAppointment
+
+**Operation:** cancelAppointment (appointmentId: String)
+
+**Cross References:** Use Cases: UC6 Cancel Appointment.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- An Appointment with appointmentId exists.
+- The status of the Appointment is neither cancelled nor completed.
+
+**Postconditions:**
+
+- a.status was set to cancelled, where a is the Appointment with appointmentId (attribute modification).
+- The associations between a and its allocated Resources were broken (association broken).
+- The status of the AvailabilitySlot of a was set to available (attribute modification).
+- A WaitingListRound instance r was created (instance creation).
+- r.closed was set to false (attribute modification).
+- r was associated with a and with the AvailabilitySlot of a (association formed).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO13: contactWaitingList
+
+**Operation:** contactWaitingList (action: WaitingListContactOutcome, entryId: String, slotId: String)
+
+**Cross References:** Use Cases: UC7 Offer Available Appointment.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- action is offered, declined or accepted.
+- An AvailabilitySlot with slotId exists, its status is available and it has a WaitingListRound whose closed attribute is false.
+- A WaitingListEntry with entryId exists, its status is waiting, and its MedicalService and preferences match the AvailabilitySlot.
+- For the action offered, the WaitingListEntry has the highest priorityRank among the matching entries that have no WaitingListContact in the WaitingListRound.
+- For the action declined or accepted, the WaitingListEntry has a WaitingListContact with outcome offered in the WaitingListRound.
+- For the action accepted, the preconditions of requestAppointment hold for the Patient and MedicalService of the WaitingListEntry and the AvailabilitySlot.
+
+**Postconditions:**
+
+- For the action offered, a WaitingListContact instance c was created (instance creation).
+- c associated the WaitingListRound r of the AvailabilitySlot, based on slotId match, with the WaitingListEntry w, based on entryId match (association formed).
+- c.outcome was set to offered (attribute modification).
+- For the action declined, c.outcome was set to declined, where c is the WaitingListContact between r and w (attribute modification).
+- For the action accepted, c.outcome was set to accepted, where c is the WaitingListContact between r and w (attribute modification).
+- For the action accepted, an Appointment instance a was created (instance creation).
+- a.date, a.startTime and a.endTime were set from the date and startTime of the AvailabilitySlot and the durationMinutes of the MedicalService of w (attribute modification).
+- a.status was set to requested (attribute modification).
+- a.channel was set to PHONE (attribute modification).
+- a.requestedBy was set to staff (attribute modification).
+- a was associated with the Patient and the MedicalService of w (association formed).
+- a was associated with the AvailabilitySlot and with the ClinicProfessional and ClinicLocation of that slot (association formed).
+- a was associated with the Referral of w (association formed).
+- a was associated with every Resource required by the MedicalService (association formed).
+- a was associated with w (association formed).
+- The status of the AvailabilitySlot was set to booked (attribute modification).
+- w.status was set to accepted (attribute modification).
+- r.closed became true (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO14: makeAvailability
+
+**Operation:** makeAvailability (professionalId: String, fromDate: Date, toDate: Date, recurrence: Recurrence, weekdays: DayOfWeek, dayOfMonth: Integer, startTime: Time, endTime: Time, slotMinutes: Integer)
+
+**Cross References:** Use Cases: UC8 Make Availability.
+
+**Preconditions:**
+
+- A ClinicProfessional with professionalId exists.
+- fromDate is not after toDate.
+- startTime is before endTime.
+- slotMinutes is positive and divides the time between startTime and endTime exactly.
+- recurrence is weekly or monthly. A weekly recurrence has at least one DayOfWeek in weekdays, and a monthly recurrence has a dayOfMonth from 1 to 31.
+- The ClinicProfessional has no AvailabilitySlot that overlaps the new availability.
+
+**Postconditions:**
+
+- A Schedule instance s was created (instance creation).
+- s.effectiveFrom was set to fromDate and s.effectiveTo was set to toDate (attribute modification).
+- s.recurrence was set to recurrence and s.dayOfMonth to dayOfMonth (attribute modification).
+- s.startTime was set to startTime, s.endTime to endTime and s.slotMinutes to slotMinutes (attribute modification).
+- s was associated with the ClinicProfessional, based on professionalId match, and with the ClinicLocation (association formed).
+- A ScheduleDay instance was created for each DayOfWeek in weekdays (instance creation).
+- The dayOfWeek of each new ScheduleDay was set to its DayOfWeek (attribute modification).
+- Each new ScheduleDay was associated with s (association formed).
+- An AvailabilitySlot instance was created for each interval of slotMinutes between startTime and endTime on each date from fromDate to toDate that matches the recurrence (instance creation).
+- The date, startTime and endTime of each new AvailabilitySlot were set to its interval, and its status was set to available (attribute modification).
+- Each new AvailabilitySlot was associated with s, with the ClinicProfessional and with the ClinicLocation (association formed).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO15: importAvailability
+
+**Operation:** importAvailability (sourcePath: String)
+
+**Cross References:** Use Cases: UC9 Import Availability.
+
+**Preconditions:**
+
+- The file at sourcePath is readable and every row gives a firstName, lastName, title, Specialty name, date, startTime and endTime.
+- In every row the startTime is before the endTime.
+- No row overlaps another row or an existing AvailabilitySlot of the same ClinicProfessional.
+
+**Postconditions:**
+
+- A ClinicProfessional instance was created for each row that matched no existing ClinicProfessional by firstName, lastName, title and Specialty (instance creation).
+- The firstName, lastName and title of each new ClinicProfessional were set from its row (attribute modification).
+- Each new ClinicProfessional was associated with the Specialty named in its row and with the ClinicLocation (association formed).
+- An AvailabilitySlot instance was created for each row (instance creation).
+- The date, startTime and endTime of each new AvailabilitySlot were set from its row, and its status was set to available (attribute modification).
+- Each new AvailabilitySlot was associated with the ClinicProfessional of its row and with the ClinicLocation (association formed).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO16: exportAvailability
+
+**Operation:** exportAvailability (destinationPath: String)
+
+**Cross References:** Use Cases: UC10 Export Availability.
+
+**Preconditions:**
+
+- A file can be written at destinationPath.
+
+**Postconditions:**
+
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+- No other instance was created or deleted, no other association was formed or broken, and no attribute was modified.
+
+### Contract CO17: confirmAppointment
+
+**Operation:** confirmAppointment (appointmentId: String)
+
+**Cross References:** Use Cases: UC16 Confirm Appointment.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- An Appointment with appointmentId exists.
+- The status of the Appointment is requested or rescheduled.
+- The status of the AvailabilitySlot of the Appointment is not blocked.
+
+**Postconditions:**
+
+- a.status was set to confirmed, where a is the Appointment with appointmentId (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO18: rescheduleAppointment
+
+**Operation:** rescheduleAppointment (appointmentId: String, slotId: String)
+
+**Cross References:** Use Cases: UC17 Reschedule Appointment.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- An Appointment with appointmentId exists.
+- The status of the Appointment is neither cancelled nor completed, and it has no arrivalTime.
+- An AvailabilitySlot with slotId exists, its status is available and it starts in the future.
+- The durationMinutes of the MedicalService of the Appointment fits within the AvailabilitySlot.
+- Neither the Patient nor the ClinicProfessional offering the AvailabilitySlot has another Appointment that is not cancelled and overlaps the new time.
+- Every Resource required by the MedicalService has status available and is not allocated to another Appointment that is not cancelled and overlaps the new time.
+- The Referral of the Appointment is active, and its requestedProfessional is the ClinicProfessional offering the AvailabilitySlot or its requestedSpecialty is that professional's Specialty.
+
+**Postconditions:**
+
+- The association between the Appointment a, based on appointmentId match, and its previous AvailabilitySlot and ClinicProfessional was broken (association broken).
+- The status of the previous AvailabilitySlot was set to available (attribute modification).
+- a was associated with the AvailabilitySlot, based on slotId match, and with the ClinicProfessional and ClinicLocation of that slot (association formed).
+- a.date, a.startTime and a.endTime were set from the date and startTime of the AvailabilitySlot and the durationMinutes of the MedicalService (attribute modification).
+- a.status was set to rescheduled (attribute modification).
+- The associations between a and its previously allocated Resources were broken (association broken).
+- a was associated with every Resource required by the MedicalService (association formed).
+- The status of the AvailabilitySlot was set to booked (attribute modification).
+- The closed attribute of a WaitingListRound of the AvailabilitySlot that was not closed became true (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO19: registerPatient
+
+**Operation:** registerPatient (firstName: String, lastName: String, dateOfBirth: Date, phone: String, healthInsuranceNumber: String, coverageType: CoverageType)
+
+**Cross References:** Use Cases: UC18 Manage Patient Registration.
+
+**Preconditions:**
+
+- firstName, lastName and phone are given.
+- dateOfBirth is not in the future.
+- No Patient has the given healthInsuranceNumber.
+
+**Postconditions:**
+
+- A Patient instance p was created (instance creation).
+- p.firstName was set to firstName and p.lastName was set to lastName (attribute modification).
+- p.dateOfBirth was set to dateOfBirth (attribute modification).
+- p.phoneNumber was set to phone (attribute modification).
+- p.healthInsuranceNumber was set to healthInsuranceNumber (attribute modification).
+- p.coverageType was set to coverageType (attribute modification).
+- A ClinicalRecord instance cr was created (instance creation).
+- cr.creationDate was set to the current date (attribute modification).
+- cr was associated with p (association formed).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO20: updatePatient
+
+**Operation:** updatePatient (patientId: String, firstName: String, lastName: String, dateOfBirth: Date, phone: String, healthInsuranceNumber: String, coverageType: CoverageType)
+
+**Cross References:** Use Cases: UC18 Manage Patient Registration.
+
+**Preconditions:**
+
+- A Patient with patientId exists.
+- firstName, lastName and phone are given.
+- dateOfBirth is not in the future.
+- No other Patient has the given healthInsuranceNumber.
+
+**Postconditions:**
+
+- p.firstName was set to firstName and p.lastName was set to lastName, where p is the Patient with patientId (attribute modification).
+- p.dateOfBirth was set to dateOfBirth (attribute modification).
+- p.phoneNumber was set to phone (attribute modification).
+- p.healthInsuranceNumber was set to healthInsuranceNumber (attribute modification).
+- p.coverageType was set to coverageType (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO21: registerProfessional
+
+**Operation:** registerProfessional (firstName: String, lastName: String, title: String, specialtyName: String, licenseNumber: String, professionalType: ProfessionalType)
+
+**Cross References:** Use Cases: UC19 Manage Healthcare Professional Profile.
+
+**Preconditions:**
+
+- firstName, lastName, title, specialtyName and licenseNumber are given.
+- No HealthcareProfessional has the given licenseNumber.
+
+**Postconditions:**
+
+- A ClinicProfessional instance cp was created (instance creation).
+- cp.firstName was set to firstName and cp.lastName was set to lastName (attribute modification).
+- cp.title was set to title (attribute modification).
+- cp.licenseNumber was set to licenseNumber (attribute modification).
+- cp.professionalType was set to professionalType (attribute modification).
+- A Specialty instance with its name set to specialtyName was created where none existed (instance creation, attribute modification).
+- cp was associated with the Specialty, based on specialtyName match (association formed).
+- cp was associated with the ClinicLocation (association formed).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO22: registerExternalProfessional
+
+**Operation:** registerExternalProfessional (firstName: String, lastName: String, licenseNumber: String, professionalType: ProfessionalType)
+
+**Cross References:** Use Cases: UC19 Manage Healthcare Professional Profile.
+
+**Preconditions:**
+
+- firstName, lastName and licenseNumber are given.
+- No HealthcareProfessional has the given licenseNumber.
+
+**Postconditions:**
+
+- An ExternalProfessional instance ep was created (instance creation).
+- ep.firstName was set to firstName and ep.lastName was set to lastName (attribute modification).
+- ep.licenseNumber was set to licenseNumber (attribute modification).
+- ep.professionalType was set to professionalType (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO23: updateProfessional
+
+**Operation:** updateProfessional (professionalId: String, firstName: String, lastName: String, title: String, specialtyName: String, licenseNumber: String, professionalType: ProfessionalType)
+
+**Cross References:** Use Cases: UC19 Manage Healthcare Professional Profile.
+
+**Preconditions:**
+
+- A ClinicProfessional with professionalId exists.
+- firstName, lastName, title, specialtyName and licenseNumber are given.
+- No other HealthcareProfessional has the given licenseNumber.
+
+**Postconditions:**
+
+- cp.firstName was set to firstName and cp.lastName was set to lastName, where cp is the ClinicProfessional with professionalId (attribute modification).
+- cp.title was set to title (attribute modification).
+- cp.licenseNumber was set to licenseNumber (attribute modification).
+- cp.professionalType was set to professionalType (attribute modification).
+- A Specialty instance with its name set to specialtyName was created where none existed (instance creation, attribute modification).
+- The association between cp and its previous Specialty was broken (association broken).
+- cp was associated with the Specialty, based on specialtyName match (association formed).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO24: viewOfferings
+
+**Operation:** viewOfferings (professionalId: String, fromDate: Date, toDate: Date)
+
+**Cross References:** Use Cases: UC13 Manage Professional Availability.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- A ClinicProfessional with professionalId exists.
+- fromDate is not after toDate.
+
+**Postconditions:**
+
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+- No other instance was created or deleted, no other association was formed or broken, and no attribute was modified.
+
+### Contract CO25: manageResource
+
+**Operation:** manageResource (resourceId: String, type: String, name: String, status: ResourceStatus, roleType: StaffRoleType)
+
+**Cross References:** Use Cases: UC20 Manage Resources.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- type names a kind of Resource: ExaminationRoom, MedicalEquipment or AssistingStaffRole.
+- name is given.
+- roleType is given for an AssistingStaffRole and for no other kind of Resource.
+- A given resourceId identifies a Resource.
+- A Resource allocated to an Appointment that is neither cancelled nor completed and has not ended keeps its kind and roleType, and its status stays available.
+
+**Postconditions:**
+
+- A Resource instance r of the kind named by type was created where no resourceId was given (instance creation).
+- A new r was associated with the ClinicLocation (association formed).
+- r.name was set to name, where r is the new Resource or the Resource with resourceId (attribute modification).
+- r.status was set to status (attribute modification).
+- r.roleType was set to roleType where r is an AssistingStaffRole (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO26: requireResource
+
+**Operation:** requireResource (serviceId: String, resourceId: String, quantity: Integer)
+
+**Cross References:** Use Cases: UC20 Manage Resources.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- A MedicalService with serviceId exists.
+- A Resource with resourceId exists.
+- quantity is 0 or 1.
+
+**Postconditions:**
+
+- For quantity 1, the MedicalService, based on serviceId match, was associated with the Resource, based on resourceId match, where it was not already, and a ResourceRequirement instance rr was created for that association (association formed, instance creation).
+- rr.quantityRequired was set to 1 (attribute modification).
+- For quantity 0, the association between the MedicalService and the Resource was broken and its ResourceRequirement instance was deleted (association broken, instance deletion).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO27: issueReferral
+
+**Operation:** issueReferral (patientId: String, targetKind: String, target: String, clinicalReason: String, priority: Integer)
+
+**Cross References:** Use Cases: UC12 Issue Referral.
+
+**Preconditions:**
+
+- The actor is a registered HealthcareProfessional.
+- A Patient with patientId exists.
+- targetKind is specialty or professional.
+- target names a Specialty or identifies a ClinicProfessional, as targetKind states.
+- clinicalReason is given.
+- A given priority is a positive integer.
+
+**Postconditions:**
+
+- A Referral instance r was created (instance creation).
+- r.issueDate was set to the current date (attribute modification).
+- r.clinicalReason was set to clinicalReason (attribute modification).
+- r.priority was set to priority (attribute modification).
+- r.active was set to true (attribute modification).
+- r was associated with the Patient, based on patientId match (association formed).
+- r was associated with the HealthcareProfessional who issued it as referringProfessional (association formed).
+- r was associated with the Specialty given by target as requestedSpecialty, or with the ClinicProfessional given by target as requestedProfessional (association formed).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO28: updateReferralStatus
+
+**Operation:** updateReferralStatus (referralId: String, active: Boolean)
+
+**Cross References:** Use Cases: UC22 Update Referral Status.
+
+**Preconditions:**
+
+- A Referral with referralId exists.
+- The actor is the HealthcareProfessional who issued the Referral.
+
+**Postconditions:**
+
+- r.active was set to active, where r is the Referral with referralId (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+
+### Contract CO29: exportAppointmentsToICal
+
+**Operation:** exportAppointmentsToICal (selector: String, fromDate: Date, destinationPath: String)
+
+**Cross References:** Use Cases: UC14 Export Appointments to iCalendar.
+
+**Preconditions:**
+
+- The actor is an AdministrativeStaff member.
+- selector identifies one ClinicProfessional, one Patient, or one kind of Referral target.
+- A file can be written at destinationPath.
+
+**Postconditions:**
+
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
+- No other instance was created or deleted, no other association was formed or broken, and no attribute was modified.
+
+### Contract CO30: registerService
+
+**Operation:** registerService (name: String, durationMinutes: Integer, requiresReferral: Boolean)
+
+**Cross References:** Use Cases: UC23 Register Medical Service.
+
+**Preconditions:**
+
+- name is given and no MedicalService has that name.
+- durationMinutes is positive.
+
+**Postconditions:**
+
+- A MedicalService instance ms was created (instance creation).
+- ms.name was set to name (attribute modification).
+- ms.durationMinutes was set to durationMinutes (attribute modification).
+- ms.requiresReferral was set to requiresReferral (attribute modification).
+- An AuditRecord instance ar was created (instance creation).
+- ar was associated with the acting Person (association formed).
