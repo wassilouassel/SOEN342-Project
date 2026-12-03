@@ -49,12 +49,12 @@ Use `17` with `PRO1`, `C1`, `M1`, `S2`, **blank** to request a follow-up. Use `5
 
 | Artifact | Files |
 |---|---|
-| Updated use-case diagram | [PDF](artifacts/use-cases/use-case-diagram.pdf) · [PNG](artifacts/use-cases/use-case-diagram.png) |
+| Updated use-case diagram | [PNG](artifacts/use-cases/use-case-diagram.png) |
 | Fully dressed use cases | [Use cases](artifacts/fully-dressed-use-cases.md) |
 | System operation inventory and contracts | [Contracts](artifacts/system-operations-and-contracts.md) |
 | Domain model | [PNG](artifacts/models/domain-model.png) |
-| Updated Java class diagram | [PDF](artifacts/models/class-diagram.pdf) · [PNG](artifacts/models/class-diagram.png) |
-| System data model | [PDF](artifacts/models/system-data-model.pdf) · [PNG](artifacts/models/system-data-model.png) |
+| Updated Java class diagram | [PNG](artifacts/models/class-diagram.png) |
+| System data model (SQLite in UML) | [PNG](artifacts/models/system-data-model.png) |
 | OCL constraints | [OCL](artifacts/models/constraints.ocl) |
 | Sample sequence: export appointments to iCalendar | [PDF](artifacts/interactions/04-export-appointments-to-ical.pdf) · [PNG](artifacts/interactions/04-export-appointments-to-ical.png) |
 | Interaction: request appointment | [PNG](artifacts/interactions/01-request-appointment.png) |
