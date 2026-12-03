@@ -69,13 +69,13 @@ The [SQLite schema](database/schema.sql) preserves the original scheduling table
 
 | # | Workflow | Files |
 |---|---|---|
-| 1 | Request appointment | [PDF](artifacts/ssd/01-request-appointment.pdf) · [PNG](artifacts/ssd/01-request-appointment.png) |
-| 2 | Register arrival | [PDF](artifacts/ssd/02-register-arrival.pdf) · [PNG](artifacts/ssd/02-register-arrival.png) |
-| 3 | Record consultation | [PDF](artifacts/ssd/03-record-consultation.pdf) · [PNG](artifacts/ssd/03-record-consultation.png) |
-| 4 | Manage waiting list | [PDF](artifacts/ssd/04-manage-waiting-list.pdf) · [PNG](artifacts/ssd/04-manage-waiting-list.png) |
-| 5 | Cancel and offer | [PDF](artifacts/ssd/05-cancel-and-offer.pdf) · [PNG](artifacts/ssd/05-cancel-and-offer.png) |
-| 6 | Make availability | [PDF](artifacts/ssd/06-make-availability.pdf) · [PNG](artifacts/ssd/06-make-availability.png) |
-| 7 | Import and export availability | [PDF](artifacts/ssd/07-import-export-availability.pdf) · [PNG](artifacts/ssd/07-import-export-availability.png) |
+| 1 | Request appointment | [PNG](artifacts/ssd/01-request-appointment.png) |
+| 2 | Register arrival | [PNG](artifacts/ssd/02-register-arrival.png) |
+| 3 | Record consultation | [PNG](artifacts/ssd/03-record-consultation.png) |
+| 4 | Manage waiting list | [PNG](artifacts/ssd/04-manage-waiting-list.png) |
+| 5 | Cancel and offer | [PNG](artifacts/ssd/05-cancel-and-offer.png) |
+| 6 | Make availability | [PNG](artifacts/ssd/06-make-availability.png) |
+| 7 | Import and export availability | [PNG](artifacts/ssd/07-import-export-availability.png) |
 
 ## Team
 
