@@ -43,39 +43,82 @@ Menus `7` and `9` require a nonblank simulated administrative staff ID before lo
 
 Re-exporting after completion yields no event for `A1`. Menu `18` takes exactly one filter: `PROFESSIONAL` plus a professional ID, `PATIENT` plus a patient ID, or `REFERRAL_TYPE` plus `SPECIALTY` or `PROFESSIONAL`. It exports requested, confirmed, and rescheduled appointments on or after the given clinic date (today if blank), with event times in UTC. Only patient-specific exports can include the patient's name; exports never include clinical notes or insurance details. An export can replace an existing regular file after its preparation audit commits.
 
-Use `17` with `PRO1`, `C1`, `M1`, `S2`, **blank** to request a follow-up. Use `5`/`6` for availability CSV import/export: the header is `First Name,Last Name,Title,Specialty,Date,Start,End`, and the file contains slot definitions, not a database backup. Import rejects ambiguous professional matches and assigns synthetic IDs, not verified licenses, to new profiles. Use `24`/`25` to configure resources and service requirements, `26`–`31` for staff waiting-list and appointment changes, and `32`–`34` for simulated patient self-service. Staff cancellation (`29`) reports the released slot ID and eligible entries in priority order. Use that slot ID and an entry ID with `30` to record an offer and then its acceptance or decline. `OFFER` checks eligibility and capacity but does not reserve anything. `ACCEPT` revalidates the booking and, on success, creates the appointment and its required allocations. `DECLINE` records the outcome without booking or removing the entry. Menu `35` registers an external referring professional. Menu `11` accepts an optional positive referral priority, which is shown only in the authorized clinical record and does not change waiting-list rank. The [operation inventory](artifacts/system-operations-and-contracts.md#1-operation-inventory) maps the other commands to their use cases.
+Use `17` with `PRO1`, `C1`, `M1`, `S2`, **blank** to request a follow-up. Use `5`/`6` for availability CSV import/export: the header is `First Name,Last Name,Title,Specialty,Date,Start,End`, and the file contains slot definitions, not a database backup. Import rejects ambiguous professional matches and assigns synthetic IDs, not verified licenses, to new profiles. Use `24`/`25` to configure resources and service requirements, `26`–`31` for staff waiting-list and appointment changes, and `32`–`34` for simulated patient self-service. Staff cancellation (`29`) reports the released slot ID and eligible entries in priority order. Use that slot ID and an entry ID with `30` to record an offer and then its acceptance or decline. `OFFER` checks eligibility and capacity but does not reserve anything. `ACCEPT` revalidates the booking and, on success, creates the appointment and its required allocations. `DECLINE` records the outcome without booking or removing the entry. Menu `35` registers an external referring professional. Menu `11` accepts an optional positive referral priority, which is shown only in the authorized clinical record and does not change waiting-list rank. Type `99` at the main prompt to list every command.
 
 ## Submission artifacts
 
 | Artifact | Files |
 |---|---|
-| Updated use-case diagram | [PNG](artifacts/use-cases/use-case-diagram.png) |
-| Fully dressed use cases | [Use cases](artifacts/fully-dressed-use-cases.md) |
-| System operation inventory and contracts | [Contracts](artifacts/system-operations-and-contracts.md) |
+| Use-case diagram | [PNG](artifacts/use-cases/use-case-diagram.png) |
+| Use cases (UC1–UC24) | [Use cases](artifacts/fully-dressed-use-cases.md) |
+| System operations and operation contracts | [Contracts](artifacts/system-operations-and-contracts.md) |
 | Domain model | [PNG](artifacts/models/domain-model.png) |
-| Updated Java class diagram | [PNG](artifacts/models/class-diagram.png) |
-| System data model (SQLite in UML) | [PNG](artifacts/models/system-data-model.png) |
 | OCL constraints | [OCL](artifacts/models/constraints.ocl) |
-| Sample sequence: export appointments to iCalendar | [PNG](artifacts/interactions/04-export-appointments-to-ical.png) |
-| Interaction: request appointment | [PNG](artifacts/interactions/01-request-appointment.png) |
-| Interaction: register arrival | [PNG](artifacts/interactions/02-register-arrival.png) |
-| Interaction: record consultation and request follow-up | [PNG](artifacts/interactions/03-record-consultation.png) |
-| Interaction detail: `StaffPatientSearch` (interactions 1 and 2) | [PNG](artifacts/interactions/staff-patient-search.png) |
-| Interaction detail: `StaffOriginBooking` (interactions 1 and 3) | [PNG](artifacts/interactions/staff-origin-booking.png) |
+| Design class diagram | [PNG](artifacts/models/class-diagram.png) |
 
-The [SQLite schema](database/schema.sql) preserves the original scheduling tables. The application applies [additive SQL](database/extensions/) for consultations, arrivals, waiting-list offers, referral priorities, and calendar UIDs. [`CalendarService`](src/clinic/CalendarService.java) selects appointments and uses [`ICalGateway`](src/clinic/ICalGateway.java) to export them. The domain model, contracts, and SSDs describe the system without Java implementation details; for example, the CLI books by slot ID, which determines the professional and start time at the single clinic. The class diagram and interactions show the Java design; the system data model shows persisted tables and keys.
+The domain model, use cases, SSDs, and contracts describe the system without implementation details. The class diagram and interaction diagrams show the Java design in [`src/clinic`](src/clinic/): [`ClinicSystem`](src/clinic/ClinicSystem.java) is the controller that receives every system operation and delegates to the catalogs and the appointment book.
 
 ### System sequence diagrams
 
-| # | Workflow | Files |
-|---|---|---|
-| 1 | Request appointment | [PNG](artifacts/ssd/01-request-appointment.png) |
-| 2 | Register arrival | [PNG](artifacts/ssd/02-register-arrival.png) |
-| 3 | Record consultation | [PNG](artifacts/ssd/03-record-consultation.png) |
-| 4 | Manage waiting list | [PNG](artifacts/ssd/04-manage-waiting-list.png) |
-| 5 | Cancel and offer | [PNG](artifacts/ssd/05-cancel-and-offer.png) |
-| 6 | Make availability | [PNG](artifacts/ssd/06-make-availability.png) |
-| 7 | Import and export availability | [PNG](artifacts/ssd/07-import-export-availability.png) |
+One per use case.
+
+| Use case | SSD |
+|---|---|
+| UC1: Request Appointment | [PNG](artifacts/ssd/01-request-appointment.png) |
+| UC2: Register Patient Arrival | [PNG](artifacts/ssd/02-register-patient-arrival.png) |
+| UC3: Record Consultation | [PNG](artifacts/ssd/03-record-consultation.png) |
+| UC4: Add Patient to Waiting List | [PNG](artifacts/ssd/04-add-patient-to-waiting-list.png) |
+| UC5: Manage Waiting List | [PNG](artifacts/ssd/05-manage-waiting-list.png) |
+| UC6: Cancel Appointment | [PNG](artifacts/ssd/06-cancel-appointment.png) |
+| UC7: Offer Available Appointment | [PNG](artifacts/ssd/07-offer-available-appointment.png) |
+| UC8: Make Availability | [PNG](artifacts/ssd/08-make-availability.png) |
+| UC9: Import Availability | [PNG](artifacts/ssd/09-import-availability.png) |
+| UC10: Export Availability | [PNG](artifacts/ssd/10-export-availability.png) |
+| UC11: Search Patient | [PNG](artifacts/ssd/11-search-patient.png) |
+| UC12: Issue Referral | [PNG](artifacts/ssd/12-issue-referral.png) |
+| UC13: Manage Professional Availability | [PNG](artifacts/ssd/13-manage-professional-availability.png) |
+| UC14: Export Appointments to iCalendar | [PNG](artifacts/ssd/14-export-appointments-to-icalendar.png) |
+| UC15: Search Availability | [PNG](artifacts/ssd/15-search-availability.png) |
+| UC16: Confirm Appointment | [PNG](artifacts/ssd/16-confirm-appointment.png) |
+| UC17: Reschedule Appointment | [PNG](artifacts/ssd/17-reschedule-appointment.png) |
+| UC18: Manage Patient Registration | [PNG](artifacts/ssd/18-manage-patient-registration.png) |
+| UC19: Manage Healthcare Professional Profile | [PNG](artifacts/ssd/19-manage-healthcare-professional-profile.png) |
+| UC20: Manage Resources | [PNG](artifacts/ssd/20-manage-resources.png) |
+| UC21: View Patient Clinical Record | [PNG](artifacts/ssd/21-view-patient-clinical-record.png) |
+| UC22: Update Referral Status | [PNG](artifacts/ssd/22-update-referral-status.png) |
+| UC23: Register Medical Service | [PNG](artifacts/ssd/23-register-medical-service.png) |
+| UC24: Request Follow-up Appointment | [PNG](artifacts/ssd/24-request-follow-up-appointment.png) |
+
+### Interaction diagrams
+
+Each diagram realizes one system operation, starting from the message received by the controller.
+
+| System operation | Interaction diagram |
+|---|---|
+| `cancelAppointment` | [PNG](artifacts/interactions/cancel-appointment.png) |
+| `changeWaitingListPriority` | [PNG](artifacts/interactions/change-waiting-list-priority.png) |
+| `contactWaitingList` | [PNG](artifacts/interactions/contact-waiting-list.png) |
+| `exportAppointmentsToICal` | [PNG](artifacts/interactions/export-appointments-to-ical.png) |
+| `exportAvailability` | [PNG](artifacts/interactions/export-availability.png) |
+| `importAvailability` | [PNG](artifacts/interactions/import-availability.png) |
+| `joinWaitingList` | [PNG](artifacts/interactions/join-waiting-list.png) |
+| `makeAvailability` | [PNG](artifacts/interactions/make-availability.png) |
+| `recordConsultation` | [PNG](artifacts/interactions/record-consultation.png) |
+| `registerArrival` | [PNG](artifacts/interactions/register-arrival.png) |
+| `removeWaitingListEntry` | [PNG](artifacts/interactions/remove-waiting-list-entry.png) |
+| `requestAppointment` | [PNG](artifacts/interactions/request-appointment.png) |
+| `requestFollowUp` | [PNG](artifacts/interactions/request-follow-up.png) |
+| `searchAppointment` | [PNG](artifacts/interactions/search-appointment.png) |
+| `searchAvailability` | [PNG](artifacts/interactions/search-availability.png) |
+| `searchPatient` | [PNG](artifacts/interactions/search-patient.png) |
+
+### Persistence
+
+The [SQLite schema](database/schema.sql) preserves the original scheduling tables. The application applies [additive SQL](database/extensions/) for consultations, arrivals, waiting-list offers, referral priorities, and calendar UIDs. A [diagram of the persisted tables and keys](database/system-data-model.png) accompanies the schema; it is a database reference, not one of the UML design models.
+
+### Rendering the diagrams
+
+The PlantUML sources live in `.plantuml/` (not tracked). `.plantuml/render.sh` renders them into `artifacts/`; it needs Java and Graphviz.
 
 ## Team
 
