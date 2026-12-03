@@ -270,11 +270,13 @@ final class AvailabilityCatalog {
         }
     }
 
-    ReferralStatus issueReferral(Session session, String patientId, ReferralType kind, String target, String reason) {
+    ReferralStatus issueReferral(Session session, String patientId, ReferralType kind, String target,
+                                 String reason, Integer priority) {
         String issuer = referralIssuer(session);
         required(db.rows("SELECT patientID FROM Patients WHERE patientID=?", patientId), "Patient", patientId);
         if (kind == null) throw new ClinicException("invalidInput", "Referral target kind is required");
         reason = text(reason, "Clinical reason");
+        if (priority != null && priority <= 0) throw new ClinicException("invalidInput", "Referral priority must be positive");
         String targetProfessional = null, targetSpecialty = null;
         if (kind == ReferralType.SPECIALTY) targetSpecialty = specialtyId(target);
         else {
@@ -285,6 +287,7 @@ final class AvailabilityCatalog {
                 INSERT INTO Referrals (referralID,patientID,referringProfessionalID,requestedProfessionalID,requestedSpecialtyID,issueDate,clinicalReason,active)
                 VALUES (?,?,?,?,?,?,?,1)
                 """, id, patientId, issuer, targetProfessional, targetSpecialty, LocalDate.now(clock).toString(), reason);
+        if (priority != null) db.exec("INSERT INTO ReferralPriorities (referralID, priority) VALUES (?,?)", id, priority);
         return new ReferralStatus(id, kind, true);
     }
     ReferralChange updateReferralStatus(Session session, String id, boolean active) {

@@ -16,7 +16,7 @@ final class ClinicalRecordCatalog {
                                String diagnoses, String treatmentRecommendations,
                                String followUpRequirements, String additionalNotes) {}
     record RelatedReferral(String referralId, String referralType, String issuerId, String target,
-                           String issueDate, boolean active, String clinicalReason) {}
+                           String issueDate, boolean active, String clinicalReason, Integer priority) {}
     record RecordView(String patientId, List<ConsultationDetails> consultations, List<RelatedReferral> referrals) {}
     record FollowUp(String appointmentId, String status) {}
 
@@ -116,12 +116,14 @@ final class ClinicalRecordCatalog {
                 row.text("treatmentRecommendations"), row.text("followUpRequirements"), row.text("notes"))).toList();
         var referrals = db.rows("""
                 SELECT r.referralID, r.referralType, r.referringProfessionalID,
-                       coalesce(r.requestedProfessionalID, s.name) AS target, r.issueDate, r.active, r.clinicalReason
+                       coalesce(r.requestedProfessionalID, s.name) AS target, r.issueDate, r.active, r.clinicalReason, p.priority
                 FROM Referrals r LEFT JOIN Specialties s ON s.specialtyID = r.requestedSpecialtyID
+                LEFT JOIN ReferralPriorities p ON p.referralID = r.referralID
                 WHERE r.patientID = ? ORDER BY r.issueDate, r.referralID
                 """, patientId).stream().map(row -> new RelatedReferral(row.text("referralID"), row.text("referralType"),
                 row.text("referringProfessionalID"), row.text("target"), row.text("issueDate"),
-                row.integer("active") == 1, row.text("clinicalReason"))).toList();
+                row.integer("active") == 1, row.text("clinicalReason"),
+                row.text("priority") == null ? null : row.integer("priority"))).toList();
         audit.record(actor, "viewClinicalRecord", "SUCCESS", null, patientId, null);
         return new RecordView(patientId, consultations, referrals);
     }

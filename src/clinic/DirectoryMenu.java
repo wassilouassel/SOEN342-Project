@@ -48,9 +48,13 @@ final class DirectoryMenu {
                 Session issuer = ui.professionalSession();
                 String patient = ui.patientId();
                 ReferralType target = ReferralType.valueOf(ui.ask("Referral target type (SPECIALTY or PROFESSIONAL)").toUpperCase(Locale.ROOT));
-                ui.println(catalog.issueReferral(issuer, patient, target,
-                        ui.ask(target == ReferralType.SPECIALTY ? "Target specialty name" : "Target professional ID"),
-                        ui.ask("Clinical reason")));
+                String requested = ui.ask(target == ReferralType.SPECIALTY ? "Target specialty name" : "Target professional ID");
+                String reason = ui.ask("Clinical reason");
+                String priority = ui.ask("Referral priority (positive integer; blank if none)");
+                var referral = catalog.issueReferral(issuer, patient, target, requested, reason,
+                        priority.isEmpty() ? null : Integer.valueOf(priority));
+                ui.patient(patient);
+                ui.println(referral);
             }
             case 22 -> ui.printList(catalog.viewOfferings(ui.offeringViewerSession(), ui.ask("Professional ID"),
                     ui.date("From date inclusive (YYYY-MM-DD)"), ui.date("To date inclusive (YYYY-MM-DD)")));
