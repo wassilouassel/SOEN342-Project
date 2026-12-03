@@ -1,391 +1,679 @@
-# Appointment Tracking System — fully dressed use cases
-
-These are black-box narratives: they describe what actors and the system do, not the internal implementation. Cases 1–7 cover the seven SSDs; cases 8–11 cover critical supporting goals and iCalendar export. The remaining cases cover other independently invokable goals and setup in the [Iteration 3 use-case diagram](use-cases/use-case-diagram.png). See the [operation inventory and contracts](system-operations-and-contracts.md) for guard conditions and the [CLI walkthrough](../README.md#cli-walkthrough) for the implemented interface.
-
-**Scope:** Appointment Tracking System, Iteration 3. Billing, payments, structured prescriptions, and transfer to RAMQ or pharmacies are out of scope. Actors act within their authorized scope; the CLI simulates their identities rather than authenticating them. A patient sees only their own information; staff receive scheduling and identity information, not clinical content. For an operation that requires audit, failure to retain the audit record prevents the business change or disclosure. The minimum guarantees below apply per operation: later failures do not undo a prior successful operation.
-
-| Case | Goal | Trace |
-|---|---|---|
-| 1 | Request Appointment (UC03) | [SSD 1](ssd/01-request-appointment.png) |
-| 2 | Register Arrival (UC07) | [SSD 2](ssd/02-register-arrival.png) |
-| 3 | Conduct Consultation and Record Clinical Information (UC08; Close / Finalize Appointment in Iteration 3) | [SSD 3](ssd/03-record-consultation.png) |
-| 4 | Add Patient to Waiting List / Manage Waiting List | [SSD 4](ssd/04-manage-waiting-list.png) |
-| 5 | Cancel Appointment and Offer Available Appointment | [SSD 5](ssd/05-cancel-and-offer.png) |
-| 6 | Make Availability | [SSD 6](ssd/06-make-availability.png) |
-| 7 | Import / Export Availability CSV | [SSD 7](ssd/07-import-export-availability.png) |
-| 8 | Search Patient | Staff search in SSDs 1–2; O01 |
-| 9 | Issue Referral | Iteration 3 diagram and referral invariants; no SSD |
-| 10 | Manage Professional Availability | Iteration 3 diagram; creation is covered by SSD 6, not a separate SSD for the broader goal |
-| 11 | Export Appointments to iCalendar | [Export interaction](interactions/04-export-appointments-to-ical.png) |
-| 12 | Search Availability | SSDs 1, 3 and 4; O02 |
-| 13 | Confirm Appointment | O17 |
-| 14 | Reschedule Appointment | O18 |
-| 15 | Manage Patient Registration | O19, O20 |
-| 16 | Manage Healthcare Professional Profile | O21, O22 |
-| 17 | Manage Resources | O24 |
-| 18 | View Clinical Record | O06 |
-| 19 | Update Referral Status | O26 |
-| 20 | Register Medical Service | O29 |
-
-## 1. Request Appointment (UC03)
-
-- **Primary actor:** Administrative Staff; alternate primary actor: Patient using their own record.
-- **Stakeholders and interests:** Patient wants a suitable appointment; staff and the clinic want a valid request without professional, patient, or resource conflicts; the professional needs enough time for the service.
-- **Trigger:** A patient asks for an appointment at the clinic, by phone, or through the analysis model's self-service path.
-- **Preconditions:** The actor may request appointments; the intended patient is registered. No availability result or referral is presumed.
-- **Minimum guarantee:** A rejected request creates no appointment or allocation, uses no capacity, leaves any referral/waiting-list entry unchanged, and reveals no unauthorized information.
-- **Success guarantee:** One appointment is `requested` (not confirmed) with its recorded channel, selected availability and all required resources allocated for the service interval. Any validated referral used for booking is linked but not consumed.
-
-**Main success scenario**
-
-1. Staff searches for the patient using identifying criteria (case 8) if the identity is not already known. A patient using self-service uses their own identity, not patient search.
-2. If staff searched, the system shows matching patients and staff selects the intended patient.
-3. The actor requests openings for a service and date range, optionally narrowing by professional, location, or specialty. The system presents candidate times and locations with their professionals; this does not hold any capacity.
-4. The actor chooses a candidate and requests it with the required channel (`CLINIC` or `PHONE`), supplying a referral when required. An ordinary request does not identify a waiting-list entry.
-5. The system rechecks that the full service interval starts in the future, fits the selected availability, has no applicable scheduling conflicts, and can be allocated all required resources. It checks any required or supplied referral.
-6. The system commits the appointment, including its channel, and the required allocations together. It returns the appointment ID and status `requested`, with no waiting-list receipt for an ordinary request.
-
-**Extensions / alternatives**
-
-- **2a — No patient found:** The actor revises the search criteria or stops. Registration is a separate case, not an implicit part of booking.
-- **3a — No availability:** The actor changes the filters or stops. If the patient wants to wait, the actor explicitly requests a waiting-list place with location and preferences (case 4); no appointment is created.
-- **4a — Staff fills an exact waiting-list entry:** Only staff may supply `waitingListEntryID` with the booking. The system checks that the entry belongs to the selected patient, remains eligible and matches the booking. If staff omits the referral ID, the system uses the referral on that entry, if any. A supplied referral ID cannot override the entry's referral, and the referral used must pass the usual booking checks. On success, the system links and marks only that entry `accepted` in the same commit as the appointment and allocations. The booking reply also contains an acceptance receipt with `entryID` and `entryStatus = accepted`.
-- **5a — Slot taken, ineligible, or overlapping:** The system rejects the request (`slotUnavailable`). The actor may search again and, if no match remains, choose the waiting-list path.
-- **5b — Required resource unavailable:** The system rejects the request (`resourceUnavailable`) without reserving any of the other resources.
-- **5c — Referral missing or invalid:** The system reports `referralRequired` or `referralInvalid`. The actor may retry with a usable referral that meets the entry rules if an entry was selected.
-- **5d — Waiting-list entry missing, ineligible, or mismatched:** The system rejects the whole booking (`notFound` or `invalidInput`) and returns no acceptance receipt.
-- **1–6a — Input, identity, authorization, audit, or commit failure:** No rejected call changes booking state. The system reports the failure without disclosing protected data.
-
-## 2. Register Arrival (UC07)
-
-- **Primary actor:** Administrative Staff.
-- **Stakeholders and interests:** The patient wants their arrival recorded once; the professional needs a reliable arrival timestamp; the clinic needs a trace of who registered it.
-- **Trigger:** A patient arrives for an appointment and asks staff to check them in.
-- **Preconditions:** Staff may look up appointments and register arrivals. The target appointment must already be confirmed before arrival can be recorded; confirmation is separate from this use case.
-- **Minimum guarantee:** No rejected attempt overwrites an arrival timestamp, changes status, or creates a consultation.
-- **Success guarantee:** The selected appointment has a clinic-local arrival timestamp and a link to the staff member who recorded it; its status remains `confirmed`.
-
-**Main success scenario**
-
-1. Staff searches for the patient (case 8) and selects the intended record from the results.
-2. Staff requests the patient's appointments for the applicable date; the system displays scheduling details, status, and any arrival timestamp.
-3. Staff selects the appointment and requests that the patient's arrival be recorded.
-4. The system checks that the appointment exists, staff has permission, the appointment is confirmed, its date is today at the clinic, and no arrival is already recorded.
-5. The system records the timestamp and staff link, and returns the appointment identifier, arrival time, and unchanged status.
-
-**Extensions / alternatives**
-
-- **1a — No patient found:** Staff retries with corrected criteria or stops.
-- **2a — No appointment found:** Staff verifies the patient and date or stops; there is no appointment to check in.
-- **4a — Appointment missing or staff not allowed:** The system rejects the request (`notFound` or `accessDenied`).
-- **4b — Not confirmed:** The system rejects it (`invalidState`); check-in does not confirm the appointment.
-- **4c — Not today at the clinic:** The system rejects it (`wrongDate`).
-- **4d — Already arrived:** The system reports `alreadyArrived` with the original arrival timestamp, not a new one.
-- **5a — Audit or commit failure:** No arrival change is saved; staff may retry after the failure is resolved.
-
-## 3. Conduct Consultation and Record Clinical Information (UC08)
-
-- **Primary actor:** The assigned Healthcare Professional.
-- **Stakeholders and interests:** The patient wants their record protected and accurate; the professional wants to save the encounter and arrange further care if needed; the clinic wants a single consultation per appointment.
-- **Trigger:** After seeing the patient, the professional submits the consultation information to close the appointment.
-- **Preconditions:** The professional is assigned to the appointment and has care scope; the patient has a clinical record; the appointment was confirmed and arrival was recorded.
-- **Minimum guarantee:** A failed recording creates no consultation and does not complete the appointment. Failure to book a later follow-up does not undo a recorded consultation.
-- **Success guarantee:** The consultation is linked to the appointment and clinical record, and the appointment is `completed`. Additional details may be kept as free-text appointment notes. Follow-up is a separate request.
-
-**Main success scenario**
-
-1. The professional selects the appointment and submits consultation information: observations, diagnoses, treatment recommendations, and/or follow-up requirements. At least one clinical field is nonblank. The professional may include free-text additional notes when closing the appointment.
-2. The system validates assignment and care scope, the appointment and arrival, the patient's clinical record, and the submitted notes. It verifies there is no consultation already linked to the appointment.
-3. The system records the consultation and completes the appointment together, returning the consultation identifier and the completed status. If provided, it saves additional notes with the appointment.
-
-**Extensions / alternatives**
-
-- **2a — Missing record, access denied, unconfirmed/unarrived appointment, prior consultation, or invalid notes:** The system rejects recording and leaves the appointment and clinical record unchanged except for required audit metadata.
-- **3a — Audit or commit failure:** The consultation and the completion are both discarded.
-- **3b — Follow-up required (UC11; a separate use case):** The professional may search for suitable openings and requests a selected slot using the consultation identifier. The system derives the patient from that consultation, rechecks scheduling, referral and resource rules, and records a separate `requested` appointment if valid. If no opening is found, or booking fails, no follow-up is created; the professional may search again, or the patient/staff may separately use case 4.
+# Appointment Tracking System — Use Cases
 
-## 4. Add Patient to Waiting List / Manage Waiting List
+This document gives the text of every use case shown in the [use case diagram](use-cases/use-case-diagram.png). The critical use cases (UC1 to UC14) are written in the fully dressed format. The non-critical use cases (UC15 to UC24) are written in the brief format.
 
-- **Primary actor:** Patient or Administrative Staff for entry creation; Administrative Staff for priority changes and removal.
-- **Stakeholders and interests:** The patient wants their preferences recorded; staff need to maintain priorities and remove individual entries without accidentally removing other requests.
-- **Trigger:** No matching appointment is available and the patient explicitly requests a place, or staff initiates maintenance of an existing entry.
-- **Preconditions:** In the join flow the patient is registered and identified; a self-service requester acts only for themselves. In the maintenance flows staff is authorized to manage the selected entry.
-- **Minimum guarantee:** A rejection leaves the entry and its priority unchanged, creates no partial entry, and neither books nor holds an appointment.
-- **Success guarantee:** One entry is `waiting` with the recorded service, clinic, preferences and initial priority; in a maintenance flow, only the selected eligible entry's priority or removal status changes.
+| Use case | Name | Primary actor | Format |
+|---|---|---|---|
+| UC1 | Request Appointment | Administrative Staff | Fully dressed |
+| UC2 | Register Patient Arrival | Administrative Staff | Fully dressed |
+| UC3 | Record Consultation | Healthcare Professional | Fully dressed |
+| UC4 | Add Patient to Waiting List | Administrative Staff | Fully dressed |
+| UC5 | Manage Waiting List | Administrative Staff | Fully dressed |
+| UC6 | Cancel Appointment | Administrative Staff | Fully dressed |
+| UC7 | Offer Available Appointment | Administrative Staff | Fully dressed |
+| UC8 | Make Availability | Administrative Staff | Fully dressed |
+| UC9 | Import Availability | Administrative Staff | Fully dressed |
+| UC10 | Export Availability | Administrative Staff | Fully dressed |
+| UC11 | Search Patient | Administrative Staff | Fully dressed |
+| UC12 | Issue Referral | Healthcare Professional | Fully dressed |
+| UC13 | Manage Professional Availability | Administrative Staff | Fully dressed |
+| UC14 | Export Appointments to iCalendar | Administrative Staff | Fully dressed |
+| UC15 | Search Availability | Administrative Staff | Brief |
+| UC16 | Confirm Appointment | Administrative Staff | Brief |
+| UC17 | Reschedule Appointment | Administrative Staff | Brief |
+| UC18 | Manage Patient Registration | Administrative Staff | Brief |
+| UC19 | Manage Healthcare Professional Profile | Administrative Staff | Brief |
+| UC20 | Manage Resources | Administrative Staff | Brief |
+| UC21 | View Patient Clinical Record | Healthcare Professional | Brief |
+| UC22 | Update Referral Status | Healthcare Professional | Brief |
+| UC23 | Register Medical Service | Administrative Staff | Brief |
+| UC24 | Request Follow-up Appointment | Healthcare Professional | Brief |
 
-**Main success scenario**
+# Fully dressed use cases (critical)
 
-1. The requester identifies the patient (case 8 if needed; SSD 4 starts with the patient already identified).
-2. The requester searches availability for the service and relevant filters. The system reports no availability.
-3. The requester asks to join the waiting list for the service and clinic, supplying at least one professional, specialty, or date preference and optionally a referral.
-4. The system validates identity, permissions, and criteria, and rechecks for availability rather than treating the earlier search as definitive.
-5. The system records the entry as `waiting` and returns its identifier, status, and initial priority. It holds no capacity.
+## Use case UC1: Request Appointment
 
-**Extensions / alternatives**
+**Primary Actor:** Administrative Staff
 
-- **2a / 4a — Availability is found:** At step 2 the requester may use case 1; if a matching opening appears by step 4, the system rejects the join (`availabilityExists`). It does not book automatically.
-- **4b — Missing patient, invalid preferences or referral, or denied access:** No entry is created. The requester may correct the data or stop.
-- **5a — Change priority (also a separate staff trigger):** Staff selects the exact eligible entry and supplies a new priority. The system validates and stores the new rank and returns it. Equal priorities do not imply a fixed tie-breaker.
-- **5b — Remove entry (also a separate staff trigger):** Staff selects an eligible entry and requests removal. The system marks it `removed` and reports the result. A declined phone offer does not itself perform this step.
-- **5c — Maintenance rejection or audit/commit failure:** No priority or status change is applied to the relevant entry; a previously committed join remains valid.
+**Stakeholders and Interests:**
 
-## 5. Cancel Appointment and Offer Available Appointment
+Patient: Wants a suitable appointment.
 
-- **Primary actor:** Patient cancelling their own appointment or Administrative Staff. Staff initiates the separate offer workflow; a waitlisted patient participates by phone outside the system.
-- **Stakeholders and interests:** The cancelling patient wants an unambiguous cancellation; staff and the clinic want released capacity to be reusable; waitlisted patients want offers in priority order and no automatic removal on decline.
-- **Trigger:** The patient or staff requests cancellation of a selected appointment.
-- **Preconditions:** The actor has permission; the appointment exists in a state eligible for cancellation. Staff must be authorized to see waiting-list candidates and to book for them.
-- **Minimum guarantee:** If cancellation fails, the appointment and allocations remain as before. If subsequent acceptance booking fails, the cancellation stands, no new appointment or allocation is created, and the selected waiting-list entry is unchanged.
-- **Success guarantee:** The appointment is `cancelled` and no longer consumes capacity. Staff receive a priority-ordered candidate list (possibly empty). If a new booking succeeds, only its exact waiting-list entry is marked `accepted`, and the new appointment is `requested`.
+Administrative Staff: Wants a valid request with no professional, patient or resource conflict.
 
-**Main success scenario**
+Healthcare Professional: Wants enough time for the service.
 
-1. The cancelling actor selects the appointment and asks to cancel it.
-2. The system validates the appointment, permissions and cancellable state. It marks the appointment cancelled and frees professional time and allocated resource capacity together.
-3. The system returns cancellation confirmation. Only staff receive the released slot ID and a snapshot of eligible entries in highest-priority-first order. The list neither starts an offer nor holds capacity.
-4. Staff records an offer for a highest-priority eligible entry not yet contacted in this round. The system checks slot and resource capacity, eligibility (including applicable referral rules), and priority without holding capacity or creating an allocation. Staff contacts the patient by phone; the patient accepts.
-5. Staff records acceptance for the exact entry and slot. The system resolves any required referral and revalidates the booking and entry.
-6. The system records the appointment and allocations and links and marks that entry `accepted` in one change. The system returns the new appointment and offer outcome; staff stops the round.
+Clinic: Wants every required resource reserved for the appointment and no protected information disclosed.
 
-**Extensions / alternatives**
+**Preconditions:** Administrative Staff is identified and may request appointments. The Patient is registered.
 
-- **2a — Not found, denied, invalid state, or audit/commit failure:** Cancellation is rejected; no capacity is freed and the offer round does not start.
-- **3a — No eligible entries, or staff does not continue:** Cancellation is complete without a replacement booking.
-- **4a — Equal priority:** Staff may choose among entries at the same highest eligible priority.
-- **4b — Patient declines:** Staff records the decline of an outstanding offer for an active entry in this round. The system does not revalidate booking capacity, book an appointment, or allocate resources. Staff may explicitly remove the entry (case 4); otherwise it remains eligible for future rounds and is not contacted again in this round. Staff may continue with the next eligible entry, subject to availability.
-- **6a — Slot lost, required resource unavailable, invalid referral/entry, or other booking failure:** No new booking or entry change is committed. If the opening is no longer available, staff stops; otherwise staff may continue with the next eligible entry. The phone offer itself never holds the slot or resources.
+**Success Guarantee (Postconditions):** One appointment is recorded as requested (not yet confirmed) with its request channel. The selected availability and all required resources are allocated for the service interval. A referral used for the booking is linked to the appointment and remains usable.
 
-## 6. Make Availability
+**Main success scenario (or basic flow):**
 
-- **Primary actor:** Administrative Staff.
-- **Stakeholders and interests:** Staff and the professional want accurate recurring offerings; patients need dependable availability; the clinic wants overlapping definitions rejected.
-- **Trigger:** Staff needs to publish a professional's recurring availability at a clinic location.
-- **Preconditions:** Staff may create offerings for the selected professional and clinic; the professional practises there.
-- **Minimum guarantee:** A rejected request creates no schedule or slots and leaves existing availability and appointments unchanged.
-- **Success guarantee:** One schedule and all generated slots are recorded together; none reserves an appointment or clinic resource.
+1. The Patient asks Administrative Staff for an appointment, at the clinic or by phone.
+2. Administrative Staff enters identifying criteria for the Patient.
+3. The System presents the matching patients, and Administrative Staff selects the intended Patient.
+4. Administrative Staff requests openings for a service and a date range, optionally narrowing by professional, location or specialty.
+5. The System presents candidate times and locations with their professionals. It holds no capacity.
+6. Administrative Staff chooses a candidate and requests it, stating the request channel and supplying a referral when the service requires one.
+7. The System rechecks that the full service interval starts in the future, fits the selected availability, has no scheduling conflict and can be allocated all required resources. It checks any required or supplied referral.
+8. The System records the appointment, its channel and the required resource allocations together, and presents the appointment identifier with the status requested.
 
-**Main success scenario**
+**Extensions (or alternative flows):**
 
-1. Staff chooses the professional and clinic location, an inclusive date range, a weekly set of weekdays or monthly day of month, the daily start and end, and a slot length in minutes.
-2. The system validates the inputs and expands the pattern into whole slots, skipping months without the requested day. It checks all generated intervals against existing offerings for that professional.
-3. The system saves the schedule and its slots together and reports the schedule identifier and generated slot identifiers.
+If the Patient's identity is already known, Administrative Staff does not search for the Patient.
 
-**Extensions / alternatives**
+If the Patient makes the request directly, the Patient acts only on their own record and no patient search takes place.
 
-- **2a — Missing profile/location, invalid date range or recurrence, or invalid times/length:** The system rejects the request. The daily interval must have start before end and be exactly divisible by a positive slot length.
-- **2b — Overlapping availability:** The system rejects the complete request (`duplicateAvailability`), even if only one generated interval conflicts.
-- **2c — Pattern has no occurrence in range:** The system may successfully record the valid schedule with zero generated slots.
-- **3a — Authorization, audit, or commit fails:** The system saves neither schedule nor slots.
+If no patient is found, Administrative Staff revises the criteria or stops. The System does not register a new patient as part of the request.
 
-## 7. Import / Export Availability CSV
+If no availability is found, Administrative Staff changes the filters or stops. The Patient may ask for a place on the waiting list instead. No appointment is created.
 
-- **Primary actor:** Administrative Staff.
-- **Stakeholders and interests:** Staff want to exchange availability definitions in a known format; the clinic wants all-or-nothing import without disturbing bookings; patients need their booking and clinical data excluded from interchange.
-- **Trigger:** Staff receives an availability file to load or needs a full availability extract for another system.
-- **Preconditions:** Staff is authorized for the requested file operation and can supply the appropriate path. Export can run as soon as the application opens; no prior import is required.
-- **Minimum guarantee:** A failed import leaves professionals, slots, and appointments as before. Export does not change them, even if writing fails; a successful import is not undone by a later export failure.
-- **Success guarantee:** Import creates only new professional identities as needed and valid one-off availability slots; export writes all slot definitions, including past or booked ones, in the same format, without patient or booking data.
+If Administrative Staff is filling a specific waiting-list entry, Administrative Staff identifies that entry with the request. The System checks that the entry belongs to the selected Patient, is still eligible and matches the booking. When no referral is supplied, the System uses the referral on the entry, if any. A supplied referral cannot replace the referral on the entry. On success the System marks only that entry accepted together with the appointment and presents the accepted entry. A Patient cannot fill a waiting-list entry directly.
 
-**Main success scenario**
+If the waiting-list entry is missing, ineligible or does not match the booking, the System rejects the whole request and accepts no entry.
 
-1. Staff chooses import and provides the source path.
-2. The system reads UTF-8 CSV with the ordered fields `First Name,Last Name,Title,Specialty,Date,Start,End`. It validates the full file and checks new intervals for duplicates or overlaps. It matches professionals by trimmed, case-insensitive first name, last name, title, and specialty; ambiguous matches are rejected. New profiles receive synthetic `CSV-IMPORT:` identifiers, not verified licenses.
-3. The system records the new professionals and slots together and reports their counts. It leaves existing bookings intact.
-4. Staff chooses export and provides a destination path. The system writes the complete availability dataset, not just currently bookable slots, and reports success and the conceptual exported slot count.
+If the selected slot is taken, ineligible or overlapping, the System rejects the request. Administrative Staff may search again.
 
-**Extensions / alternatives**
+If a required resource is unavailable, the System rejects the request without reserving any other resource.
 
-- **1a — Export only / 3a — Import only:** Staff may begin directly at step 4 or stop after step 3. The actions are independently invoked.
-- **2a — Unreadable file, invalid header or record, or overlapping intervals:** The system rejects the entire import and reports the reason with a record reference where applicable. Staff can correct and retry.
-- **3b — Authorization, audit, or commit fails:** The system does not add any professional or slot.
-- **4a — Destination cannot be written:** The system reports export failure; neither the domain data nor an earlier successful import is changed.
+If a required referral is missing or invalid, the System indicates the error. Administrative Staff may retry with a usable referral.
 
-## 8. Search Patient
+If the input is invalid, the actor is not authorized, or the appointment or its audit record cannot be saved, the System indicates the failure. No appointment or allocation is created, no referral or waiting-list entry changes, and no protected information is disclosed.
 
-- **Primary actor:** Administrative Staff only. Patient self-service uses the patient's own ID; clinical record access is a separate use case.
-- **Stakeholders and interests:** Staff need the intended identity; patients need protection from disclosure and erroneous selection.
-- **Trigger:** Staff needs to identify a registered patient to continue another task.
-- **Preconditions:** A simulated administrative-staff session with a nonblank actor ID is required before querying.
-- **Minimum guarantee:** Lookup changes no patient, appointment, referral or clinical facts and discloses no data outside the actor's scope.
-- **Success guarantee:** The actor gets only identifying fields for authorized matches and explicitly selects the intended patient when continuing. No appointment or clinical record is opened automatically.
+**Special requirements:** A Patient sees only their own information. Administrative Staff see scheduling and identity information, not clinical content.
 
-**Main success scenario**
+**Technology and Data Variations List:** The request channel is clinic or phone.
 
-1. Staff supplies a simulated staff ID and at least one supported criterion: insurance number, birth date, phone number, first name, or last name.
-2. The system finds patients in scope that match all supplied criteria. Name criteria allow partial matches.
-3. After retaining required audit metadata under the entered staff actor ID, the system displays patient identifier, name, and birth date for each match, without clinical content.
-4. The actor selects the patient to use in the calling workflow.
+**Open issues:** Billing and payment for an appointment are outside the scope of the System.
 
-**Extensions / alternatives**
+## Use case UC2: Register Patient Arrival
 
-- **2a — No match:** The system returns an empty result; the actor revises the criteria or stops.
-- **2b — Invalid criteria or denied access:** The system rejects the lookup without revealing protected information.
-- **3a — Several matches:** The system does not select a patient for the actor; the actor chooses or refines the criteria.
-- **3b — Audit unavailable:** The system returns no patient information.
+**Primary Actor:** Administrative Staff
 
-## 9. Issue Referral
+**Stakeholders and Interests:**
 
-- **Status:** Analysis derived from the Iteration 3 use-case diagram, referral model, and [constraints](models/constraints.ocl). CLI command 11 issues a referral; 23 updates its status.
-- **Primary actor:** Authorized Healthcare Professional.
-- **Stakeholders and interests:** The patient needs a usable referral for appropriate care; the referring professional needs the record attributed to them; booking staff need to validate the target without seeing the clinical reason.
-- **Trigger:** The referring professional determines that the patient should be referred to a specialty or a clinic professional. The local CLI also supports a registered external issuer, without granting access to the clinic's records.
-- **Preconditions:** The patient and referring professional are identified; the actor has authority to issue the referral for that patient.
-- **Minimum guarantee:** A rejection creates no referral and changes no booking or existing referral; no clinical detail is exposed to staff.
-- **Success guarantee:** A referral identifies the patient, the referring professional, and exactly one requested specialty or professional. Issuance itself creates no appointment.
+Patient: Wants their arrival recorded once.
 
-**Main success scenario**
+Healthcare Professional: Wants a reliable arrival time.
 
-1. The professional selects the patient and enters exactly one requested target (specialty or professional), the clinical reason, and an optional positive priority.
-2. The system checks the actor's authority, referring identity, selected target, and referral details. It derives the referral type from the target.
-3. The system records the active referral and any priority under that professional and patient and returns the referral ID. Booking checks whether the referral is active and applicable; clinical priority is not a waiting-list rank.
+Clinic: Wants a trace of who registered the arrival.
 
-**Extensions / alternatives**
+**Preconditions:** Administrative Staff is identified and may look up appointments and register arrivals. The Patient's appointment is confirmed.
 
-- **2a — Neither target, both targets, or an invalid reference:** The system rejects the request. The professional corrects the information or stops.
-- **2b — Referring identity absent or actor unauthorized:** The system does not issue a referral.
-- **3a — Audit or commit fails:** The system does not save a referral or disclose it as issued.
+**Success Guarantee (Postconditions):** The selected appointment has an arrival time in clinic local time and a link to the Administrative Staff member who recorded it. Its status remains confirmed.
 
-## 10. Manage Professional Availability
+**Main success scenario (or basic flow):**
 
-- **Status:** Iteration 3 marks this broader goal as critical. CLI command 22 reviews offerings at the fixed clinic without changing them. Case 6 covers staff creation; this use case does not grant permission to edit, block, or delete existing slots.
-- **Primary actors:** Administrative Staff and Clinic Healthcare Professional. The Make Availability SSD assigns creation to staff only.
-- **Stakeholders and interests:** Staff and professionals need an accurate view of offerings, separate from patient details; the clinic cannot invalidate existing non-cancelled appointments through availability changes.
-- **Trigger:** Staff or a clinic professional needs to review offerings for a date range, or staff needs to publish new offerings.
-- **Preconditions:** In the simulated CLI, staff with a nonblank actor ID may review any known clinic professional's offerings. An identified existing clinic professional may review only their own. The system checks the actor's scope before showing results.
-- **Minimum guarantee:** An unauthorized or rejected request makes no schedule or slot change and exposes no patient or clinical data. Existing appointment-to-slot links remain valid.
-- **Success guarantee:** The authorized actor sees the availability definitions in scope; if staff requests creation and it succeeds, the schedule and new slots are committed as in case 6. Merely inspecting the definitions neither books nor holds capacity.
+1. The Patient arrives for an appointment and asks Administrative Staff to check them in.
+2. Administrative Staff enters identifying criteria for the Patient.
+3. The System presents the matching patients, and Administrative Staff selects the intended Patient.
+4. Administrative Staff requests the Patient's appointments for the applicable date.
+5. The System presents the scheduling details, status and any arrival time of each appointment.
+6. Administrative Staff selects the appointment and requests that the arrival be recorded.
+7. The System checks that the appointment exists, that Administrative Staff may register arrivals, that the appointment is confirmed, that its date is today at the clinic, and that no arrival is already recorded.
+8. The System records the arrival time and the link to Administrative Staff, and presents the appointment identifier, the arrival time and the unchanged status.
 
-**Main success scenario**
+**Extensions (or alternative flows):**
 
-1. The actor selects a simulated role, supplies their actor ID, and enters the target professional ID and an inclusive date range. For a clinic professional, the target ID must be their own. The CLI uses the fixed clinic and does not ask for a location.
-2. The system verifies access and shows availability definitions in scope, including available, booked and blocked slots. Unlike a search for bookable service times, this review shows offerings without filtering by booking eligibility and exposes no patient or clinical data.
-3. Staff identifies missing offerings and supplies a recurrence pattern and slot details (case 6).
-4. The system validates and records the new schedule and slots as in case 6, leaving existing bookings intact.
+If no patient is found, Administrative Staff retries with corrected criteria or stops.
 
-**Extensions / alternatives**
+If no appointment is found, Administrative Staff verifies the Patient and the date or stops.
 
-- **2a — No offerings:** The system returns an empty set. Staff may proceed to step 3; otherwise the actor stops.
-- **2b — Review only:** The actor needs no changes, or is a professional without established creation rights under SSD 6. The case ends after review.
-- **2c — Invalid selection or denied access:** The system returns no protected data and changes nothing.
-- **4a — Conflicting or invalid additions, audit or commit fails:** The system rejects the creation as in case 6. Review does not grant authority to modify existing slot definitions.
+If the appointment does not exist or Administrative Staff is not allowed to register arrivals, the System rejects the request.
 
-## 11. Export Appointments to iCalendar
+If the appointment is not confirmed, the System rejects the request. Registering an arrival does not confirm the appointment.
 
-- **Primary actor:** Administrative Staff.
-- **Stakeholders and interests:** Patients and professionals want appointments in an external calendar without transferring confidential records; staff need an export they can verify and share with the intended recipient.
-- **Trigger:** Staff requests an `.ics` file for a professional, patient, or referral type.
-- **Preconditions:** Staff is authorized to export the selected appointments and has selected exactly one criterion and an output destination.
-- **Minimum guarantee:** No clinical notes, diagnoses, insurance details, or RAMQ numbers are included. Professional and referral-type exports also omit patient names. An unsuccessful export does not modify any appointment.
-- **Success guarantee:** The `.ics` file contains only matching requested, confirmed, and rescheduled appointments starting on or after the requested clinic-local date, or today if no date was supplied. Completed and cancelled appointments are excluded.
+If the appointment is not today at the clinic, the System rejects the request.
 
-**Main success scenario**
+If an arrival is already recorded, the System indicates this and presents the original arrival time. It does not record a new one.
 
-1. Staff selects a professional, patient, or referral type (`SPECIALTY` or `PROFESSIONAL`), an optional start date, and the destination.
-2. The system validates the selection and retrieves matching active bookings for the date range.
-3. The system prepares events using only permitted scheduling fields. After the preparation audit commits, it writes the `.ics` file by atomic replacement.
-4. The system reports the export result. Importing the file into an external calendar is outside the system.
+If the arrival or its audit record cannot be saved, the System indicates the failure and records no arrival. Administrative Staff may retry.
 
-**Extensions / alternatives**
+**Special requirements:** A rejected request never overwrites an arrival time, changes the appointment status or creates a consultation.
 
-- **2a — Invalid selection, date, or authorization:** Reject the export. Do not disclose appointment data.
-- **2b — No matching appointments:** The system writes a valid calendar with no events and reports zero matching appointments.
-- **3a — File write fails:** Report the failure rather than reporting an export as completed.
+**Technology and Data Variations List:** …
 
-## 12. Search Availability
+**Open issues:** …
 
-- **Primary actors / stakeholders:** Staff, Patient, or Healthcare Professional looking for a suitable opening without holding it.
-- **Trigger / precondition:** The actor knows a registered service and can supply a date range.
-- **Minimum guarantee:** No slot or resource is reserved or modified. No information identifying other patients is returned.
-- **Success guarantee:** The actor receives the matching bookable slot definitions. Booking still checks patient conflicts and referrals.
+## Use case UC3: Record Consultation
 
-**Main success scenario:** The actor enters a service and date range, optionally narrowing by professional or specialty. The system checks the filters and applicable schedule and resource capacity, then displays openings with their slot IDs.
+**Primary Actor:** Healthcare Professional
 
-**Alternatives:** Invalid input or unknown filter: reject the search. If no slots qualify, the actor may try other filters or, when eligible, request a waiting-list place (case 4).
+**Stakeholders and Interests:**
 
-## 13. Confirm Appointment
+Patient: Wants their clinical record accurate and protected.
 
-- **Primary actor / stakeholders:** Staff confirms an expected booking for a patient and professional.
-- **Trigger / precondition:** Staff has selected an existing requested or rescheduled appointment with a valid reservation.
-- **Minimum guarantee:** A rejected confirmation leaves the appointment and its reservations unchanged.
-- **Success guarantee:** The appointment is `confirmed`; no arrival or consultation is recorded.
+Healthcare Professional: Wants the encounter saved and the appointment closed.
 
-**Main success scenario:** Staff submits the appointment ID. The system verifies staff authority and the existing booking, saves the confirmed status, and reports it.
+Clinic: Wants a single consultation for each appointment.
 
-**Alternatives:** Unknown appointment, insufficient authority, or ineligible status: reject. An audit or commit failure does not confirm the appointment.
+**Preconditions:** The Healthcare Professional is identified, is assigned to the appointment and has the Patient in their care scope. The Patient has a clinical record. The appointment is confirmed and the Patient's arrival is recorded.
 
-## 14. Reschedule Appointment
+**Success Guarantee (Postconditions):** The consultation is linked to the appointment and to the Patient's clinical record. The appointment is completed. Any additional free-text notes are kept with the appointment.
 
-- **Primary actor / stakeholders:** Staff moves the booking for the patient and affected professionals.
-- **Trigger / precondition:** An existing appointment needs another slot and has not been cancelled, completed, or checked in.
-- **Minimum guarantee:** If the move fails, the original appointment and its reservations remain in place.
-- **Success guarantee:** The same appointment references the new slot, interval, professional, and allocations, with status `rescheduled`.
+**Main success scenario (or basic flow):**
 
-**Main success scenario:** Staff selects the appointment and a replacement opening. The system verifies the new interval, referral, and resource requirements for the same patient and service. It replaces the reservations and reports the changed booking. Staff can confirm it again separately.
+1. The Healthcare Professional has seen the Patient, selects the appointment and submits the consultation information: observations, diagnoses, treatment recommendations and follow-up requirements, of which at least one is filled in. The Healthcare Professional may add free-text notes.
+2. The System checks the Healthcare Professional's assignment and care scope, the appointment and its arrival, the Patient's clinical record and the submitted information. It checks that no consultation is already linked to the appointment.
+3. The System records the consultation and completes the appointment together, and saves any additional notes with the appointment.
+4. The System presents the consultation identifier and the completed status.
 
-**Alternatives:** If the old appointment cannot be moved or the replacement fails validation, reject without releasing the old slot.
+**Extensions (or alternative flows):**
 
-## 15. Manage Patient Registration
+If the clinical record is missing, the System rejects the recording.
 
-- **Primary actor / stakeholders:** Staff maintains patient identity; the patient needs their bookings and clinical record to stay linked.
-- **Trigger / precondition:** Staff needs to register a patient or has identified a registration to update.
-- **Minimum guarantee:** Duplicate or invalid data does not create a partial record or change an existing identity.
-- **Success guarantee:** A valid registration is stored; updates retain the same patient ID and links.
+If the Healthcare Professional is not assigned to the appointment or lacks care scope, the System rejects the recording.
 
-**Main success scenario:** Staff enters the patient's name, birth date, phone, coverage type, and optional insurance number. The system validates them, saves the registration, and returns the ID. For a new patient it also establishes the clinical record.
+If the appointment is not confirmed or the arrival is not recorded, the System rejects the recording.
 
-**Alternatives:** On duplicate insurance number, invalid details, or a missing registration for an update, the system rejects the command. Staff may correct the input.
+If a consultation is already linked to the appointment, the System rejects the recording.
 
-## 16. Manage Healthcare Professional Profile
+If the consultation information is empty or invalid, the System indicates the error.
 
-- **Primary actor / stakeholders:** Staff maintains professional identities for scheduling and referrals.
-- **Trigger / precondition:** Staff needs a clinic profile, a registered external referral issuer, or an update to an existing clinic profile.
-- **Minimum guarantee:** A rejected profile does not alter availability, bookings, or referrals.
-- **Success guarantee:** The valid profile is saved under a stable professional ID; no availability is created automatically.
+If the consultation or its audit record cannot be saved, the System indicates the failure. No consultation is recorded and the appointment is not completed.
 
-**Main success scenario:** Staff enters the name, license, and professional type plus the applicable clinic profile details. The system checks them, saves the profile, and reports the identity. A registered external issuer can issue referrals but is not bookable at the clinic.
+**Special requirements:** Clinical content is shown only to a Healthcare Professional who has the Patient in their care scope.
 
-**Alternatives:** Reject invalid fields, a conflicting license, or a missing profile for an update.
+**Technology and Data Variations List:** Additional notes are free text.
 
-## 17. Manage Resources
+**Open issues:** Structured prescriptions and transfer of information to the public health insurer or to pharmacies are outside the scope of the System.
 
-- **Primary actor / stakeholders:** Staff maintains rooms, equipment, and assisting roles; booked patients and clinicians depend on those resources remaining available.
-- **Trigger / precondition:** Staff needs to add or update a resource or change a service's requirements for a known resource.
-- **Minimum guarantee:** A failed change leaves capacities and existing reservations intact.
-- **Success guarantee:** The system stores the valid resource details or service requirement; existing bookings are not reallocated.
+## Use case UC4: Add Patient to Waiting List
 
-**Main success scenario:** Staff selects a resource to create or maintain and supplies its type, name, and status, plus a role if appropriate. The system checks the data and applicable active commitments and stores the result. Separately, staff can set or remove one service requirement for a concrete resource.
+**Primary Actor:** Administrative Staff
 
-**Alternatives:** Reject unknown references, invalid role/quantity, or a resource change that would invalidate an existing commitment. If the service does not exist, staff can register it first (case 20).
+**Stakeholders and Interests:**
 
-## 18. View Clinical Record
+Patient: Wants their request and preferences recorded when no appointment is available.
 
-- **Primary actor / stakeholders:** A clinic professional in the patient's care scope; the patient expects protected clinical details.
-- **Trigger / precondition:** The professional needs the record for a known patient and has a qualifying arrived or completed assignment.
-- **Minimum guarantee:** No clinical content is disclosed if access is denied or required audit fails; the record is unchanged.
-- **Success guarantee:** The authorized professional sees consultations, additional notes, and related referrals, including any clinical priority.
+Administrative Staff: Wants a waiting-list entry that can later be matched to an opening.
 
-**Main success scenario:** The professional requests the patient's record. The system verifies the patient, record, and care scope, records the access audit, and displays the permitted clinical details.
+Clinic: Wants no entry created while a matching opening exists.
 
-**Alternatives:** Reject a missing patient/record, failed scope check, or audit failure. The staff scheduling view is separate.
+**Preconditions:** Administrative Staff is identified and may add patients to the waiting list. The Patient is registered and identified.
 
-## 19. Update Referral Status
+**Success Guarantee (Postconditions):** One waiting-list entry is recorded as waiting for the Patient with the service, the clinic, the preferences, any referral and an initial priority. No appointment is booked and no capacity is held.
 
-- **Primary actor / stakeholders:** The referring Healthcare Professional changes whether a referral can be used for future booking.
-- **Trigger / precondition:** An existing referral needs deactivation or reactivation; the actor is its recorded issuer.
-- **Minimum guarantee:** A rejected change leaves both referral and bookings unchanged.
-- **Success guarantee:** The new active status is stored and returned. Existing appointment links remain intact.
+**Main success scenario (or basic flow):**
 
-**Main success scenario:** The issuer supplies the referral ID and desired active status. The system verifies issuer and referral, commits the change, and reports the new status.
+1. The Patient asks Administrative Staff for an appointment for a service.
+2. Administrative Staff requests openings for the service with the relevant filters.
+3. The System indicates that no availability matches.
+4. The Patient asks to be placed on the waiting list.
+5. Administrative Staff requests a waiting-list place for the Patient for the service and clinic, supplying at least one preference (professional, specialty or date) and optionally a referral.
+6. The System checks the Patient's identity, the actor's permission and the criteria, and checks again that no matching availability exists.
+7. The System records the entry as waiting and presents its identifier, status and initial priority.
 
-**Alternatives:** Reject unknown referrals, requests from another professional, and audit or commit failures.
+**Extensions (or alternative flows):**
 
-## 20. Register Medical Service
+If the Patient makes the request directly, the Patient acts only for themselves.
 
-- **Primary actor / stakeholders:** Staff adds a service that patients can request and clinic professionals can provide.
-- **Trigger / precondition:** A service is missing from the clinic's catalog and staff knows its name, duration and referral policy.
-- **Minimum guarantee:** A failed registration leaves the catalog and bookings unchanged.
-- **Success guarantee:** A service with a unique ID is available for scheduling; no slots or appointments are created.
+If availability is found by the search, the actor may request an appointment instead and no entry is created.
 
-**Main success scenario:** Staff enters the service name, duration in minutes, and whether a referral is required. The system validates the name and positive duration, stores the service, and returns its ID and details.
+If a matching opening exists when the place is requested, the System rejects the request. It does not book the opening automatically.
 
-**Alternatives:** Reject a duplicate name, missing or invalid input, or audit/commit failure.
+If the Patient is not found, the preferences or the referral are invalid, or the actor is not authorized, the System indicates the error and creates no entry. The actor may correct the information or stop.
+
+If the entry or its audit record cannot be saved, the System indicates the failure and creates no entry.
+
+**Special requirements:** …
+
+**Technology and Data Variations List:** …
+
+**Open issues:** …
+
+## Use case UC5: Manage Waiting List
+
+**Primary Actor:** Administrative Staff
+
+**Stakeholders and Interests:**
+
+Patient: Wants their place kept unless they ask to leave the list.
+
+Administrative Staff: Wants to change priorities and remove single entries without affecting other requests.
+
+Clinic: Wants waiting patients ordered by priority.
+
+**Preconditions:** Administrative Staff is identified and may manage the waiting list. The waiting-list entry exists and is still waiting.
+
+**Success Guarantee (Postconditions):** Only the selected entry is changed: it has the new priority, or it is marked removed. No appointment is booked and no capacity is held.
+
+**Main success scenario (or basic flow):**
+
+1. Administrative Staff needs to change the rank of a waiting Patient, selects the waiting-list entry and supplies a new priority.
+2. The System checks the actor's permission, the entry and the new priority.
+3. The System records the new priority and presents it.
+
+**Extensions (or alternative flows):**
+
+If Administrative Staff asks to remove the entry instead, the System marks the entry removed and presents the result.
+
+If two entries have the same priority, the System does not impose an order between them.
+
+If the entry does not exist or is no longer waiting, the System rejects the request.
+
+If the new priority is invalid or the actor is not authorized, the System indicates the error.
+
+If the change or its audit record cannot be saved, the System indicates the failure and the entry keeps its priority and status.
+
+**Special requirements:** …
+
+**Technology and Data Variations List:** …
+
+**Open issues:** …
+
+## Use case UC6: Cancel Appointment
+
+**Primary Actor:** Administrative Staff
+
+**Stakeholders and Interests:**
+
+Patient: Wants an unambiguous cancellation.
+
+Administrative Staff: Wants to know which opening was released and which waiting patients could take it.
+
+Clinic: Wants released capacity to be reusable.
+
+Waiting patients: Want released openings offered in priority order.
+
+**Preconditions:** Administrative Staff is identified and may cancel appointments. The appointment exists and is in a state that allows cancellation.
+
+**Success Guarantee (Postconditions):** The appointment is cancelled. The professional's time and the allocated resources are released. No offer is started and no capacity is held for a waiting patient.
+
+**Main success scenario (or basic flow):**
+
+1. The Patient asks Administrative Staff to cancel an appointment.
+2. Administrative Staff selects the appointment and requests its cancellation.
+3. The System checks the appointment, the actor's permission and that the appointment can be cancelled.
+4. The System marks the appointment cancelled and releases the professional's time and the allocated resources together.
+5. The System presents the cancellation confirmation, the released slot and the eligible waiting-list entries in highest-priority-first order.
+
+**Extensions (or alternative flows):**
+
+If the Patient cancels directly, the Patient may cancel only their own appointment, and the System presents only the cancellation confirmation.
+
+If Administrative Staff cancels without a request from the Patient, the scenario starts when Administrative Staff selects the appointment.
+
+If no waiting-list entry is eligible, the System presents an empty list.
+
+If the appointment does not exist, the actor is not authorized or the appointment cannot be cancelled in its current state, the System rejects the cancellation.
+
+If the cancellation or its audit record cannot be saved, the System indicates the failure. The appointment and its allocations remain as before and no capacity is released.
+
+**Special requirements:** The list of waiting-list entries is shown only to Administrative Staff.
+
+**Technology and Data Variations List:** …
+
+**Open issues:** …
+
+## Use case UC7: Offer Available Appointment
+
+**Primary Actor:** Administrative Staff
+
+**Stakeholders and Interests:**
+
+Waiting patients: Want offers in priority order and want to stay on the list after declining.
+
+Administrative Staff: Wants to fill an open slot from the waiting list.
+
+Clinic: Wants released capacity reused without double booking.
+
+**Preconditions:** Administrative Staff is identified and may view waiting-list entries and book for waiting patients. An open slot is known and the eligible waiting-list entries for it have been presented in priority order.
+
+**Success Guarantee (Postconditions):** The offer and its outcome are recorded. On acceptance one new appointment is recorded as requested with its resource allocations, and only the offered waiting-list entry is marked accepted.
+
+**Main success scenario (or basic flow):**
+
+1. Administrative Staff wants to fill an open slot and records an offer of that slot for the highest-priority eligible waiting-list entry not yet contacted in this round.
+2. The System checks the slot and resource capacity, the eligibility of the entry (including any referral rule) and its priority. It records the offer without holding capacity or allocating resources.
+3. Administrative Staff contacts the Patient by phone, and the Patient accepts.
+4. Administrative Staff records the acceptance for that entry and slot.
+5. The System resolves any required referral and checks the booking and the entry again.
+6. The System records the new appointment and its resource allocations and marks the entry accepted, all together.
+7. The System presents the new appointment and the offer outcome, and Administrative Staff ends the round.
+
+**Extensions (or alternative flows):**
+
+If no waiting-list entry is eligible, Administrative Staff stops and the slot stays open.
+
+If several entries share the highest priority, Administrative Staff chooses among them.
+
+If the offer is not valid for the entry or the slot, the System rejects the offer and records nothing.
+
+If the Patient declines, Administrative Staff records the decline. The System records the outcome without checking capacity again, booking an appointment or allocating resources. The entry stays on the waiting list for later rounds and is not contacted again in this round. Administrative Staff may continue with the next eligible entry.
+
+If the slot is no longer available when the acceptance is recorded, the System rejects the acceptance, creates no appointment and leaves the entry unchanged. Administrative Staff stops.
+
+If a required resource is unavailable or the referral or the entry is no longer valid when the acceptance is recorded, the System rejects the acceptance, creates no appointment and leaves the entry unchanged. Administrative Staff may continue with the next eligible entry.
+
+If the appointment or its audit record cannot be saved, the System indicates the failure, creates no appointment and leaves the entry unchanged.
+
+**Special requirements:** An offer never holds the slot or its resources.
+
+**Technology and Data Variations List:** The Patient is contacted by phone, outside the System.
+
+**Open issues:** …
+
+## Use case UC8: Make Availability
+
+**Primary Actor:** Administrative Staff
+
+**Stakeholders and Interests:**
+
+Administrative Staff: Wants accurate recurring offerings for a professional.
+
+Healthcare Professional: Wants their availability published as agreed.
+
+Patient: Wants dependable availability to book against.
+
+Clinic: Wants overlapping availability rejected.
+
+**Preconditions:** Administrative Staff is identified and may create availability. The Healthcare Professional practises at the clinic location.
+
+**Success Guarantee (Postconditions):** One schedule and all of its generated slots are recorded together. No slot reserves an appointment or a clinic resource.
+
+**Main success scenario (or basic flow):**
+
+1. Administrative Staff needs to publish a professional's recurring availability and enters the professional, the clinic location, an inclusive date range, the recurrence (a set of weekdays, or a day of the month), the daily start and end times and the slot length.
+2. The System validates the information and expands the recurrence into whole slots, skipping any month that does not have the requested day.
+3. The System checks every generated interval against the professional's existing availability.
+4. The System records the schedule and its slots together and presents the schedule identifier and the generated slots.
+
+**Extensions (or alternative flows):**
+
+If the professional or the location is unknown, the System indicates the error.
+
+If the date range, the recurrence, the times or the slot length are invalid, the System rejects the request. The daily start must be before the daily end, and the daily interval must divide exactly into slots of a positive length.
+
+If any generated interval overlaps existing availability, the System rejects the whole request.
+
+If the recurrence has no occurrence in the date range, the System records the schedule with no slots.
+
+If the actor is not authorized, or the schedule or its audit record cannot be saved, the System indicates the failure and records neither the schedule nor any slot.
+
+**Special requirements:** …
+
+**Technology and Data Variations List:** The recurrence is weekly (a set of weekdays) or monthly (a day of the month). The slot length is given in minutes.
+
+**Open issues:** …
+
+## Use case UC9: Import Availability
+
+**Primary Actor:** Administrative Staff
+
+**Stakeholders and Interests:**
+
+Administrative Staff: Wants to load availability received in a known file format.
+
+Clinic: Wants the whole file loaded or nothing, and existing bookings left intact.
+
+Patient: Wants dependable availability to book against.
+
+**Preconditions:** Administrative Staff is identified and may import availability. Administrative Staff has an availability file.
+
+**Success Guarantee (Postconditions):** A one-off availability slot is recorded for every record in the file. A professional is recorded for every record that matches no existing professional. Existing professionals, slots and appointments are unchanged.
+
+**Main success scenario (or basic flow):**
+
+1. Administrative Staff receives an availability file and requests its import, identifying the file.
+2. The System reads the file and validates every record.
+3. The System matches each record to an existing professional by first name, last name, title and specialty, and checks the new intervals for duplicates and overlaps.
+4. The System records the new professionals and the new slots together and presents how many of each were added.
+
+**Extensions (or alternative flows):**
+
+If the file cannot be read, the System indicates the error.
+
+If the header or a record is invalid, the System rejects the whole import and indicates the record concerned. Administrative Staff may correct the file and retry.
+
+If an interval duplicates or overlaps another interval, the System rejects the whole import.
+
+If a record matches more than one professional, the System rejects the whole import.
+
+If a record matches no professional, the System records a new professional for it. The new professional has no verified license.
+
+If the actor is not authorized, or the import or its audit record cannot be saved, the System indicates the failure and adds no professional and no slot.
+
+**Special requirements:** …
+
+**Technology and Data Variations List:** The availability file is UTF-8 CSV with the fields First Name, Last Name, Title, Specialty, Date, Start, End, in that order. Professionals are matched ignoring letter case and surrounding spaces.
+
+**Open issues:** …
+
+## Use case UC10: Export Availability
+
+**Primary Actor:** Administrative Staff
+
+**Stakeholders and Interests:**
+
+Administrative Staff: Wants a full availability extract for use elsewhere.
+
+Patient: Wants their booking and clinical information kept out of the extract.
+
+Clinic: Wants the extract in the same format that it can import.
+
+**Preconditions:** Administrative Staff is identified and may export availability.
+
+**Success Guarantee (Postconditions):** An availability file exists at the chosen destination. It holds every availability slot, including past and booked ones, and no patient or booking information. No professional, slot or appointment is changed.
+
+**Main success scenario (or basic flow):**
+
+1. Administrative Staff needs an availability extract and requests the export, identifying the destination.
+2. The System writes every availability slot to the destination.
+3. The System indicates success and presents the number of slots exported.
+
+**Extensions (or alternative flows):**
+
+If the destination cannot be written, the System indicates the failure. No professional, slot or appointment is changed.
+
+If the actor is not authorized, the System rejects the export.
+
+**Special requirements:** …
+
+**Technology and Data Variations List:** The availability file is UTF-8 CSV with the fields First Name, Last Name, Title, Specialty, Date, Start, End, in that order.
+
+**Open issues:** …
+
+## Use case UC11: Search Patient
+
+**Primary Actor:** Administrative Staff
+
+**Stakeholders and Interests:**
+
+Administrative Staff: Wants to find the intended patient.
+
+Patient: Wants protection from disclosure and from being confused with another patient.
+
+**Preconditions:** Administrative Staff is identified.
+
+**Success Guarantee (Postconditions):** Administrative Staff has the identifying information of the matching patients and has selected the intended Patient. No patient, appointment, referral or clinical information is changed. No appointment or clinical record is opened.
+
+**Main success scenario (or basic flow):**
+
+1. Administrative Staff needs to identify a registered patient and enters at least one criterion: insurance number, birth date, phone number, first name or last name.
+2. The System finds the patients that match all the criteria entered. Names may match partially.
+3. The System records the search for audit and presents the identifier, name and birth date of each matching patient.
+4. Administrative Staff selects the intended Patient.
+
+**Extensions (or alternative flows):**
+
+If no patient matches, the System presents an empty result. Administrative Staff revises the criteria or stops.
+
+If several patients match, Administrative Staff chooses one or refines the criteria. The System does not choose for the actor.
+
+If the criteria are invalid or the actor is not authorized, the System rejects the search and discloses no patient information.
+
+If the audit record cannot be retained, the System presents no patient information.
+
+**Special requirements:** The result contains no clinical content.
+
+**Technology and Data Variations List:** …
+
+**Open issues:** …
+
+## Use case UC12: Issue Referral
+
+**Primary Actor:** Healthcare Professional
+
+**Stakeholders and Interests:**
+
+Patient: Wants a usable referral for appropriate care.
+
+Healthcare Professional: Wants the referral attributed to them.
+
+Administrative Staff: Wants to validate a referral when booking without seeing the clinical reason.
+
+**Preconditions:** The Healthcare Professional is identified and may issue referrals for the Patient. The Patient is registered.
+
+**Success Guarantee (Postconditions):** An active referral is recorded for the Patient with the referring Healthcare Professional, exactly one requested specialty or professional, the clinical reason and any priority. No appointment is created.
+
+**Main success scenario (or basic flow):**
+
+1. The Healthcare Professional decides that the Patient should be referred, selects the Patient and enters one requested target (a specialty or a professional), the clinical reason and optionally a priority.
+2. The System checks the Healthcare Professional's authority and identity, the target and the referral details, and derives the referral type from the target.
+3. The System records the active referral for the Patient under the Healthcare Professional and presents the referral identifier.
+
+**Extensions (or alternative flows):**
+
+If no target or both targets are entered, the System rejects the request. The Healthcare Professional corrects the information or stops.
+
+If the Patient, the specialty or the professional does not exist, the System indicates the error.
+
+If the priority is not a positive number, the System indicates the error.
+
+If the Healthcare Professional is not identified or not authorized, the System issues no referral.
+
+If the referral is issued by a registered professional from outside the clinic, the System records it in the same way and gives that professional no access to the clinic's records.
+
+If the referral or its audit record cannot be saved, the System indicates the failure and records no referral.
+
+**Special requirements:** The clinical reason is not shown to Administrative Staff. The clinical priority of a referral is not a waiting-list rank.
+
+**Technology and Data Variations List:** The referral type is specialty or professional.
+
+**Open issues:** …
+
+## Use case UC13: Manage Professional Availability
+
+**Primary Actor:** Administrative Staff
+
+**Stakeholders and Interests:**
+
+Administrative Staff: Wants an accurate view of a professional's offerings.
+
+Healthcare Professional: Wants to review their own offerings.
+
+Patient: Wants their information kept out of the availability view.
+
+Clinic: Wants existing appointments to stay valid.
+
+**Preconditions:** The actor is identified. Administrative Staff may review the offerings of any professional of the clinic. A Healthcare Professional may review only their own.
+
+**Success Guarantee (Postconditions):** The actor has seen the availability of the professional for the date range. No schedule, slot or appointment is changed, and no capacity is booked or held.
+
+**Main success scenario (or basic flow):**
+
+1. Administrative Staff needs to review a professional's offerings and enters the professional and an inclusive date range.
+2. The System checks that the actor may review that professional's offerings.
+3. The System presents the professional's availability in the date range, including available, booked and blocked slots.
+
+**Extensions (or alternative flows):**
+
+If a Healthcare Professional performs the review, the professional entered must be themselves.
+
+If the professional has no offerings in the date range, the System presents an empty result.
+
+If the professional or the date range is invalid, the System indicates the error.
+
+If the actor is not authorized, the System rejects the request and presents no availability.
+
+**Special requirements:** The availability view contains no patient or clinical information.
+
+**Technology and Data Variations List:** …
+
+**Open issues:** Editing, blocking and deleting existing slots are not part of this use case.
+
+## Use case UC14: Export Appointments to iCalendar
+
+**Primary Actor:** Administrative Staff
+
+**Stakeholders and Interests:**
+
+Patient: Wants their appointments in an external calendar without confidential information.
+
+Healthcare Professional: Wants their appointments in an external calendar.
+
+Administrative Staff: Wants an export that can be verified and shared with the intended recipient.
+
+**Preconditions:** Administrative Staff is identified and may export appointments.
+
+**Success Guarantee (Postconditions):** A calendar file exists at the chosen destination. It holds only the matching requested, confirmed and rescheduled appointments that start on or after the start date. Completed and cancelled appointments are left out. No appointment is changed.
+
+**Main success scenario (or basic flow):**
+
+1. Administrative Staff needs a calendar of appointments and selects exactly one criterion (a professional, a patient or a referral type), optionally a start date, and the destination.
+2. The System validates the selection and finds the matching appointments from the start date onward.
+3. The System prepares one calendar event for each appointment using only scheduling information, and records the export for audit.
+4. The System writes the calendar file to the destination and presents the number of appointments exported.
+
+**Extensions (or alternative flows):**
+
+If no start date is given, the System uses today's date at the clinic.
+
+If the selection or the date is invalid, or the actor is not authorized, the System rejects the export and discloses no appointment information.
+
+If no appointment matches, the System writes a calendar with no events and presents a count of zero.
+
+If the audit record cannot be retained, the System writes no file.
+
+If the file cannot be written, the System indicates the failure and does not report the export as completed.
+
+**Special requirements:** The calendar contains no clinical notes, diagnoses or insurance details. An export by professional or by referral type also leaves out patient names.
+
+**Technology and Data Variations List:** The calendar file is in iCalendar (.ics) format. The referral type is specialty or professional.
+
+**Open issues:** Loading the file into an external calendar is done outside the System.
+
+# Brief use cases (non-critical)
+
+## Use case UC15: Search Availability
+
+Administrative Staff, a Patient or a Healthcare Professional looks for a suitable opening for a registered service. The actor enters the service and a date range and may narrow the search by professional or specialty. The System checks the filters and the schedule and resource capacity, then presents the matching openings. The search reserves nothing, changes nothing and presents no information about other patients; a later booking still checks patient conflicts and referrals. If the service or a filter is unknown or the input is invalid, the System rejects the search. If no opening matches, the actor may try other filters or stop.
+
+## Use case UC16: Confirm Appointment
+
+Administrative Staff confirms an expected booking for a Patient and a Healthcare Professional. Administrative Staff selects an existing appointment that is requested or rescheduled. The System checks the actor's authority and the booking, records the appointment as confirmed and presents the new status. No arrival and no consultation is recorded. If the appointment does not exist, the actor is not authorized, the appointment is not in a status that can be confirmed, or the change cannot be saved, the System rejects the confirmation and the appointment and its reservations stay as they were.
+
+## Use case UC17: Reschedule Appointment
+
+Administrative Staff moves an existing appointment to another opening for the same Patient and service. The appointment must not be cancelled or completed, and the Patient must not have arrived. Administrative Staff selects the appointment and a replacement opening. The System checks the new interval and the referral and resource requirements, replaces the reservations and presents the appointment, which now refers to the new slot, interval, professional and allocations and has the status rescheduled. Administrative Staff may confirm it again afterwards. If the appointment cannot be moved or the replacement opening fails a check, the System rejects the request and the original appointment keeps its slot and reservations.
+
+## Use case UC18: Manage Patient Registration
+
+Administrative Staff registers a new Patient or updates an existing registration, so that the Patient's bookings and clinical record stay linked to one identity. Administrative Staff enters the Patient's name, birth date, phone number, coverage type and optionally an insurance number. The System validates the information, records the registration and presents the patient identifier. For a new Patient the System also creates the clinical record; an update keeps the same patient identifier and links. If the insurance number is already registered, the information is invalid, or the registration to update does not exist, the System rejects the request and records nothing; Administrative Staff may correct the information.
+
+## Use case UC19: Manage Healthcare Professional Profile
+
+Administrative Staff maintains the professional identities used for scheduling and referrals: a clinic professional's profile, a registered professional from outside the clinic who issues referrals, or an update to an existing clinic profile. Administrative Staff enters the name, license and professional type and, for a clinic professional, the clinic profile details. The System checks the information, records the profile under a stable professional identifier and presents it. No availability is created. A registered outside professional can issue referrals but cannot be booked at the clinic. If the information is invalid, the license conflicts with another profile, or the profile to update does not exist, the System rejects the request and availability, bookings and referrals stay as they were.
+
+## Use case UC20: Manage Resources
+
+Administrative Staff maintains the rooms, equipment and assisting roles that appointments depend on. Administrative Staff creates or updates a resource by entering its type, name and status, and a role where appropriate. The System checks the information against the appointments that already use the resource and records it. Administrative Staff may also set or remove the requirement of a service for a resource. Existing bookings are not reallocated. If a reference is unknown, the role or quantity is invalid, or the change would invalidate an existing reservation, the System rejects the request and capacities and reservations stay as they were. If the service does not exist yet, Administrative Staff registers the service first.
+
+## Use case UC21: View Patient Clinical Record
+
+A Healthcare Professional of the clinic consults the clinical record of a Patient in their care scope, that is, a Patient whose arrived or completed appointment is assigned to them. The Healthcare Professional requests the Patient's record. The System checks the Patient, the record and the care scope, records the access for audit and presents the consultations, the additional notes and the related referrals with any clinical priority. The record is not changed. If the Patient or the record does not exist, the Healthcare Professional lacks care scope, or the audit record cannot be retained, the System rejects the request and presents no clinical content.
+
+## Use case UC22: Update Referral Status
+
+The Healthcare Professional who issued a referral deactivates or reactivates it, which decides whether it can be used for future bookings. The Healthcare Professional identifies the referral and the wanted status. The System checks that the referral exists and that the actor is its issuer, records the new status and presents it. Existing links between the referral and appointments stay intact. If the referral does not exist, the actor is not its issuer, or the change cannot be saved, the System rejects the request and the referral and the bookings stay as they were.
+
+## Use case UC23: Register Medical Service
+
+Administrative Staff adds a service that patients can request and clinic professionals can provide. Administrative Staff enters the service name, its duration in minutes and whether it requires a referral. The System validates the name and the positive duration, records the service and presents its identifier and details. The service is then available for scheduling; no slot and no appointment is created. If the name is already used, the information is missing or invalid, or the service cannot be saved, the System rejects the request and the catalogue of services and the bookings stay as they were.
+
+## Use case UC24: Request Follow-up Appointment
+
+After recording a consultation that calls for further care, the Healthcare Professional arranges a follow-up appointment for the same Patient. The Healthcare Professional looks for suitable openings and requests a chosen slot, identifying the consultation. The System takes the Patient from that consultation, checks the scheduling, referral and resource rules again and records a separate appointment with the status requested. If no opening is found or a check fails, the System creates no follow-up appointment and the recorded consultation stays as it is; the Healthcare Professional may search again, or the Patient may ask for a place on the waiting list.
