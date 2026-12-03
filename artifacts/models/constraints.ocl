@@ -1,23 +1,23 @@
+-- Context: the Iteration 3 domain model (domain-model.puml).
+-- DateTime.date() and DateTime.time() project clinic-local calendar values.
+-- precedes() is strict chronological ordering within the respective type.
+package clinic
+
 -- 1. Appointment start time earlier than end time
 context Appointment
 inv ValidAppointmentTimeRange:
-    self.dateTime < self.endTime
+    self.dateTime.precedes(self.endTime)
 
 -- 2. Referral identifies a referring professional
 context Referral
 inv ReferralHasReferringProfessional:
-    self.referringProfessionalID <> null and self.referringProfessionalID.size() > 0
+    not self.referringProfessional.oclIsUndefined()
 
 -- 3. Referral identifies exactly one target: a specialty or a professional.
--- requestedSpecialty is derived from the optional linked Specialty.
 context Referral
 inv ReferralHasRequestedTarget:
-    if self.requestedSpecialty.oclIsUndefined() then
-        if self.requestedProfessionalID.oclIsUndefined() then false
-        else self.requestedProfessionalID.size() > 0 endif
-    else
-        self.requestedSpecialty.size() > 0 and self.requestedProfessionalID.oclIsUndefined()
-    endif
+    (not self.requestedSpecialty.oclIsUndefined()) xor
+    (not self.requestedProfessional.oclIsUndefined())
 
 -- 4. Booked appointment within assigned professional's schedule availability
 context Appointment
@@ -25,26 +25,23 @@ inv BookedAppointmentWithinProfessionalSchedule:
     (self.status = AppointmentStatus::requested or
      self.status = AppointmentStatus::confirmed or
      self.status = AppointmentStatus::rescheduled) implies
-    AvailabilitySlot.allInstances()->exists(slot |
-        slot.slotID = self.slotID and
-        slot.professionalID = self.professionalID and
-        slot.date = self.dateTime.toLocalDate() and
-        slot.date = self.endTime.toLocalDate() and
-        slot.startTime <= self.dateTime.toLocalTime() and
-        slot.endTime >= self.endTime.toLocalTime() and
-        slot.status <> AvailabilitySlotStatus::blocked
-    )
+    (self.slot.professional = self.professional and
+     self.slot.date = self.dateTime.date() and
+     self.slot.date = self.endTime.date() and
+     not self.dateTime.time().precedes(self.slot.startTime) and
+     not self.slot.endTime.precedes(self.endTime.time()) and
+     self.slot.status <> AvailabilitySlotStatus::blocked)
 
 -- 5. No professional double-booking
 context ClinicProfessional
 inv NoProfessionalDoubleBooking:
     let activeAppts : Set(Appointment) =
         Appointment.allInstances()->select(a |
-            a.professionalID = self.professionalID and
-            a.status <> AppointmentStatus::cancelled
+            a.professional = self and a.status <> AppointmentStatus::cancelled
         ) in
     activeAppts->forAll(a1, a2 |
-        a1 <> a2 implies (a1.endTime <= a2.dateTime or a2.endTime <= a1.dateTime)
+        a1 <> a2 implies
+        (not a2.dateTime.precedes(a1.endTime) or not a1.dateTime.precedes(a2.endTime))
     )
 
 -- 6. No resource double-booking
@@ -52,9 +49,11 @@ context Resource
 inv NoResourceDoubleBooking:
     let activeAppts : Set(Appointment) =
         Appointment.allInstances()->select(a |
-            a.resources->includes(self) and
-            a.status <> AppointmentStatus::cancelled
+            a.resources->includes(self) and a.status <> AppointmentStatus::cancelled
         ) in
     activeAppts->forAll(a1, a2 |
-        a1 <> a2 implies (a1.endTime <= a2.dateTime or a2.endTime <= a1.dateTime)
+        a1 <> a2 implies
+        (not a2.dateTime.precedes(a1.endTime) or not a1.dateTime.precedes(a2.endTime))
     )
+
+endpackage

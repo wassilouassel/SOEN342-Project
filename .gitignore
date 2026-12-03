@@ -1,4 +1,5 @@
 /.build/
+/.plantuml/
 *.class
 *.jar
 *.db
