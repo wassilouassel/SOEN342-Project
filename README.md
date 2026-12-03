@@ -56,10 +56,12 @@ Use `17` with `PRO1`, `C1`, `M1`, `S2`, **blank** to request a follow-up. Use `5
 | Updated Java class diagram | [PNG](artifacts/models/class-diagram.png) |
 | System data model (SQLite in UML) | [PNG](artifacts/models/system-data-model.png) |
 | OCL constraints | [OCL](artifacts/models/constraints.ocl) |
-| Sample sequence: export appointments to iCalendar | [PDF](artifacts/interactions/04-export-appointments-to-ical.pdf) · [PNG](artifacts/interactions/04-export-appointments-to-ical.png) |
+| Sample sequence: export appointments to iCalendar | [PNG](artifacts/interactions/04-export-appointments-to-ical.png) |
 | Interaction: request appointment | [PNG](artifacts/interactions/01-request-appointment.png) |
 | Interaction: register arrival | [PNG](artifacts/interactions/02-register-arrival.png) |
 | Interaction: record consultation and request follow-up | [PNG](artifacts/interactions/03-record-consultation.png) |
+| Interaction detail: `StaffPatientSearch` (interactions 1 and 2) | [PNG](artifacts/interactions/staff-patient-search.png) |
+| Interaction detail: `StaffOriginBooking` (interactions 1 and 3) | [PNG](artifacts/interactions/staff-origin-booking.png) |
 
 The [SQLite schema](database/schema.sql) preserves the original scheduling tables. The application applies [additive SQL](database/extensions/) for workflow records such as consultations, arrivals, and export UIDs. [`CalendarService`](src/clinic/CalendarService.java) selects booked appointments for calendar export, including by referral type. The domain model, contracts, and SSDs use conceptual names; for example, the CLI books by slot ID, which determines the professional and start time at the single clinic.
 
