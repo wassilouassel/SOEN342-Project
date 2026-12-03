@@ -165,8 +165,13 @@ final class AppointmentBook {
     Appointment requestAppointment(String patientId, String serviceId, String slotId, RequestChannel channel, String referralId) {
         return requestAppointment(patientId, serviceId, slotId, channel, referralId, null);
     }
-    Appointment requestAppointment(String patientId, String serviceId, String slotId, RequestChannel channel,
-                                   String referralId, String entryId) {
+    Appointment requestAppointment(Session session, String patientId, String serviceId, String slotId,
+                                   RequestChannel channel, String referralId, String entryId) {
+        staff(session);
+        return requestAppointment(patientId, serviceId, slotId, channel, referralId, entryId);
+    }
+    private Appointment requestAppointment(String patientId, String serviceId, String slotId, RequestChannel channel,
+                                           String referralId, String entryId) {
         return request(patientId, serviceId, slotId, channel, referralId, entryId, "staff");
     }
     Appointment requestOwnAppointment(String actor, String serviceId, String slotId, RequestChannel channel, String referralId) {

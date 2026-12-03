@@ -146,8 +146,17 @@ final class AvailabilityCatalog {
         return new AvailabilitySlot(row.text("slotID"), row.text("professionalID"),
                 date.atTime(LocalTime.parse(row.text("startTime"))), date.atTime(LocalTime.parse(row.text("endTime"))));
     }
-    List<Offering> viewOfferings(String id, LocalDate from, LocalDate to) {
-        professional(id);
+    List<Offering> viewOfferings(Session session, String id, LocalDate from, LocalDate to) {
+        if (session == null || session.actorId() == null || session.actorId().isBlank())
+            throw new ClinicException("accessDenied", "A simulated staff or clinic professional identity is required");
+        if (session.role() == Role.ADMINISTRATIVE_STAFF) {
+            professional(id);
+        } else if (session.role() != Role.HEALTHCARE_PROFESSIONAL || !session.actorId().equals(id)
+                || db.rows("""
+                        SELECT 1 FROM HealthcareProfessionals WHERE professionalID=? AND discriminatorType='CLINIC'
+                        """, id).isEmpty()) {
+            throw new ClinicException("accessDenied", "Only a clinic professional may view their own offerings");
+        }
         validateDates(from, to);
         return db.rows("""
                 SELECT s.*, CASE WHEN s.status='blocked' THEN 'blocked'

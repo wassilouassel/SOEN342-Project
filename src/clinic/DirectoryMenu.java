@@ -31,7 +31,7 @@ final class DirectoryMenu {
                 ui.println("Exported " + prepared.slots() + " availability slots; no bookings or patient data exported.");
             }
             case 7 -> {
-                var matches = patients.searchPatient(ui.ask("First name fragment (optional)"),
+                var matches = patients.searchPatient(ui.staffSession(), ui.ask("First name fragment (optional)"),
                         ui.ask("Last name fragment (optional)"), optionalDate(ui.ask("Birth date YYYY-MM-DD (optional)")),
                         ui.ask("Phone (optional)"), ui.ask("Insurance number (optional)"));
                 if (matches.isEmpty()) system.audit.record(ui.actor(), "searchPatient", "SUCCESS", null, null, null);
@@ -52,7 +52,7 @@ final class DirectoryMenu {
                         ui.ask(target == ReferralType.SPECIALTY ? "Target specialty name" : "Target professional ID"),
                         ui.ask("Clinical reason")));
             }
-            case 22 -> ui.printList(catalog.viewOfferings(ui.ask("Professional ID"),
+            case 22 -> ui.printList(catalog.viewOfferings(ui.offeringViewerSession(), ui.ask("Professional ID"),
                     ui.date("From date inclusive (YYYY-MM-DD)"), ui.date("To date inclusive (YYYY-MM-DD)")));
             case 23 -> {
                 var result = catalog.updateReferralStatus(ui.professionalSession(), ui.ask("Referral ID"), ui.yesNo("Active (y/n)"));

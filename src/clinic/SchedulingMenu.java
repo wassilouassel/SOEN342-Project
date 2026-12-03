@@ -13,11 +13,12 @@ final class SchedulingMenu {
         AppointmentBook book = system.book;
         switch (choice) {
             case 9 -> {
+                Session staff = ui.staffSession();
                 String patient = ui.patientId(), service = ui.ask("Service ID"), slot = ui.ask("Slot ID");
                 RequestChannel channel = channel(ui);
                 String referral = ui.ask("Referral ID (blank if none)");
                 String entry = ui.ask("Waiting-list entry ID (blank if none)");
-                booked(ui, book.requestAppointment(patient, service, slot, channel, referral, entry));
+                booked(ui, book.requestAppointment(staff, patient, service, slot, channel, referral, entry));
                 if (!entry.isBlank()) ui.println("entryId=" + entry + ", entryStatus=accepted");
             }
             case 12 -> booked(ui, book.confirmAppointment(ui.staffSession(), ui.appointmentId()));

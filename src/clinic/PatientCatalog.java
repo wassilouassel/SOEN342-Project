@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
+import clinic.Domain.Role;
+import clinic.Domain.Session;
 import static clinic.Domain.text;
 
 /** Patient identity and registration. Search projects only scheduling-safe fields. */
@@ -54,7 +56,10 @@ final class PatientCatalog {
         return new PatientMatch(id, first, last, birth);
     }
 
-    List<PatientMatch> searchPatient(String first, String last, LocalDate birth, String phone, String insurance) {
+    List<PatientMatch> searchPatient(Session session, String first, String last, LocalDate birth, String phone, String insurance) {
+        if (session == null || session.role() != Role.ADMINISTRATIVE_STAFF
+                || session.actorId() == null || session.actorId().isBlank())
+            throw new ClinicException("accessDenied", "Administrative staff required");
         first = optional(first); last = optional(last); phone = optional(phone); insurance = optional(insurance);
         if (first == null && last == null && birth == null && phone == null && insurance == null)
             throw new ClinicException("invalidInput", "Provide at least one patient search criterion");

@@ -30,13 +30,16 @@ Enter the menu number, then one value per prompt in the order shown. **Blank** m
 | `2` Register service | `Consultation`, `30`, `n` | Service `M1` |
 | `3` Register professional | `Robin`, `Example`, `Dr`, `Family`, `DEMO-1`, `family_physician` | Professional `PRO1` |
 | `4` Make availability | `PRO1`, `2030-04-01`, `2030-04-01`, `WEEKLY`, `MONDAY`, `09:00`, `10:00`, `30` | Slots `S1` and `S2` |
+| `7` Search patient | `STAFF1`, `Ari`, **blank**, **blank**, **blank**, **blank** | Staff sees `P1`, name, and birth date; the search is audited under `STAFF1` |
 | `8` Search openings | `M1`, `PRO1`, **blank**, `2030-04-01`, `2030-04-01` | Both slots are available; searching reserves nothing |
-| `9` Request appointment | `P1`, `M1`, `S1`, `CLINIC`, **blank**, **blank** | Appointment `A1` is requested |
+| `9` Request appointment | `STAFF1`, `P1`, `M1`, `S1`, `CLINIC`, **blank**, **blank** | Appointment `A1` is requested |
 | `12` Confirm appointment | `STAFF1`, `A1` | `A1` is confirmed |
 | `18` Export iCalendar | `STAFF1`, `PROFESSIONAL`, `PRO1`, **blank**, `/tmp/clinic-demo.ics` | One event at 09:00 Toronto time, with no patient name |
 | `14` Register arrival | `STAFF1`, `A1` | `A1` is checked in, not completed |
 | `15` Close consultation | `PRO1`, `A1`, `Demo observation`, **blank**, **blank**, **blank**, `Synthetic additional note` | Consultation `C1` and appointment completion are saved together |
 | `0` Exit; restart; `16` View clinical record | Relaunch with the same `--db` and `--clock`, then enter `16`, `PRO1`, `P1` | The assigned professional can read the saved consultation and note |
+
+Menus `7` and `9` require a nonblank simulated administrative staff ID before looking up records. The entered ID identifies the actor in the audit log; it is not authenticated. Menu `32` still uses the patient's own ID.
 
 Re-exporting after completion yields no event for `A1`. Menu `18` takes exactly one filter: `PROFESSIONAL` plus a professional ID, `PATIENT` plus a patient ID, or `REFERRAL_TYPE` plus `SPECIALTY` or `PROFESSIONAL`. It exports requested, confirmed, and rescheduled appointments on or after the given clinic date (today if blank), with event times in UTC. Only patient-specific exports can include the patient's name; exports never include clinical notes or insurance details. An export can replace an existing regular file after its preparation audit commits.
 

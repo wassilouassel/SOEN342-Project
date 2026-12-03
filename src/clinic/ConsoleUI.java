@@ -39,6 +39,14 @@ final class ConsoleUI {
     }
     Session staffSession() throws IOException { return session("Simulated administrative staff ID", Role.ADMINISTRATIVE_STAFF); }
     Session professionalSession() throws IOException { return session("Simulated healthcare professional ID", Role.HEALTHCARE_PROFESSIONAL); }
+    Session offeringViewerSession() throws IOException {
+        actor = ""; // The default actor is not a submitted identity for this command.
+        return switch (ask("Simulated viewer role (staff/professional)").toLowerCase(Locale.ROOT)) {
+            case "staff" -> staffSession();
+            case "professional" -> professionalSession();
+            default -> throw new ClinicException("accessDenied", "Choose a simulated staff or professional role");
+        };
+    }
     private Session session(String prompt, Role role) throws IOException {
         actor = ask(prompt);
         return new Session(actor, role);
